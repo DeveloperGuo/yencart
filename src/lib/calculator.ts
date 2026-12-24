@@ -1,31 +1,26 @@
-import { MARKETS, type CategoryId, type MarketId } from "../config/markets";
+import { MARKETS, type CategoryId } from "../config/markets";
 import type { CatalogItem } from "../data/catalog";
 
-export type BuyerMode = "ship_us" | "in_japan";
-
-export interface BundleEntry {
+export interface HaulEntry {
   id: string;
   name: string;
   category: CategoryId;
   jpYen: number;
   usUsd: number;
-  weightUnits: number;
   quantity: number;
 }
 
-export interface BundleResult {
-  mode: BuyerMode;
+export interface TripHaulResult {
   itemCount: number;
   subtotalYen: number;
   subtotalUsd: number;
-  estimatedShippingUsd: number;
-  shippingPerItemUsd: number;
-  estimatedDutyUsd: number;
-  totalLandedUsd: number;
   usComparisonUsd: number;
   netSavingsUsd: number;
   savingsPct: number;
-  verdict: "great_deal" | "modest_savings" | "buy_us" | "empty";
+  allowanceUsd: number;
+  allowanceRemainingUsd: number;
+  withinAllowance: boolean;
+  verdict: "great_haul" | "solid_savings" | "check_us" | "empty";
   verdictLabel: string;
 }
 
@@ -135,7 +130,7 @@ export function buildAmazonJpEventUrl(
 
 export function buildAmazonJpUrl(
   item: Pick<CatalogItem, "jpQuery" | "asinJp" | "market">,
-  opts: { tag?: string; ddpOnly?: boolean } = {},
+  opts: { tag?: string } = {},
 ): string {
   const market = MARKETS[item.market] ?? MARKETS.jp;
   const params = new URLSearchParams();
@@ -150,9 +145,6 @@ export function buildAmazonJpUrl(
     return `https://${market.amazonDomain}/dp/${encodeURIComponent(item.asinJp.trim())}${qs ? `?${qs}` : ""}`;
   }
   params.set("k", item.jpQuery);
-  if (opts.ddpOnly && market.amazonDirectMerchantId) {
-    params.set("emi", market.amazonDirectMerchantId);
-  }
   return `https://${market.amazonDomain}/s?${params.toString()}`;
 }
 
@@ -172,112 +164,97 @@ export function buildAmazonUsUrl(
   return `https://www.amazon.com/s?${params.toString()}`;
 }
 
-export function calculateBundle(
-  entries: readonly BundleEntry[],
-  opts: { mode: BuyerMode; fxYenPerUsd: number; marketId?: MarketId },
-): BundleResult {
-  const market = MARKETS[opts.marketId ?? "jp"];
-  const fx = Number.isFinite(opts.fxYenPerUsd) && opts.fxYenPerUsd > 0 ? opts.fxYenPerUsd : market.defaultFxToUsd;
+export function calculateTripHaul(
+  entries: readonly HaulEntry[],
+  opts: { fxYenPerUsd?: number; allowanceUsd?: number } = {},
+): TripHaulResult {
+  const fx =
+    opts.fxYenPerUsd && Number.isFinite(opts.fxYenPerUsd) && opts.fxYenPerUsd > 0
+      ? opts.fxYenPerUsd
+      : MARKETS.jp.defaultFxToUsd;
+  const allowanceUsd =
+    opts.allowanceUsd && Number.isFinite(opts.allowanceUsd) && opts.allowanceUsd > 0
+      ? opts.allowanceUsd
+      : MARKETS.jp.usDutyFreeAllowanceUsd;
 
-  let itemCount = 0;
-  let totalWeight = 0;
-  let subtotalYen = 0;
-  let usComparisonUsd = 0;
-  let estimatedDutyUsd = 0;
-
-  for (const e of entries) {
-    const qty = Math.max(0, Math.floor(e.quantity));
-    if (qty === 0) continue;
-    const lineYen = Math.max(0, e.jpYen) * qty;
-    const lineUsd = lineYen / fx;
-    const dutyRate = market.categoryDutyRates[e.category] ?? 0.1;
-
-    itemCount += qty;
-    totalWeight += Math.max(0.25, e.weightUnits) * qty;
-    subtotalYen += lineYen;
-    usComparisonUsd += Math.max(0, e.usUsd) * qty;
-    if (opts.mode === "ship_us") {
-      estimatedDutyUsd += lineUsd * dutyRate;
-    }
-  }
-
-  if (itemCount === 0) {
+  const valid = entries.filter((e) => e.quantity > 0);
+  if (valid.length === 0) {
     return {
-      mode: opts.mode,
       itemCount: 0,
       subtotalYen: 0,
       subtotalUsd: 0,
-      estimatedShippingUsd: 0,
-      shippingPerItemUsd: 0,
-      estimatedDutyUsd: 0,
-      totalLandedUsd: 0,
       usComparisonUsd: 0,
       netSavingsUsd: 0,
       savingsPct: 0,
+      allowanceUsd,
+      allowanceRemainingUsd: allowanceUsd,
+      withinAllowance: true,
       verdict: "empty",
-      verdictLabel: "Add items from the catalog or enter a custom item below.",
+      verdictLabel: "Add items to track your Japan hotel haul and $800 US duty-free allowance.",
     };
   }
 
-  const subtotalUsd = subtotalYen / fx;
-  const estimatedShippingUsd =
-    opts.mode === "in_japan"
-      ? 0
-      : market.baseShippingUsd + Math.max(0, totalWeight - 1) * market.extraItemShippingUsd;
-  const totalLandedUsd = subtotalUsd + estimatedShippingUsd + estimatedDutyUsd;
-  const netSavingsUsd = usComparisonUsd - totalLandedUsd;
-  const savingsPct = usComparisonUsd > 0 ? (netSavingsUsd / usComparisonUsd) * 100 : 0;
-  const shippingPerItemUsd = estimatedShippingUsd / itemCount;
+  let itemCount = 0;
+  let subtotalYen = 0;
+  let usComparisonUsd = 0;
 
-  let verdict: BundleResult["verdict"];
+  for (const entry of valid) {
+    itemCount += entry.quantity;
+    subtotalYen += Math.max(0, entry.jpYen) * entry.quantity;
+    usComparisonUsd += Math.max(0, entry.usUsd) * entry.quantity;
+  }
+
+  const subtotalUsd = subtotalYen / fx;
+  const netSavingsUsd = usComparisonUsd - subtotalUsd;
+  const savingsPct = usComparisonUsd > 0 ? (netSavingsUsd / usComparisonUsd) * 100 : 0;
+  const allowanceRemainingUsd = allowanceUsd - subtotalUsd;
+  const withinAllowance = allowanceRemainingUsd >= 0;
+
+  let verdict: TripHaulResult["verdict"];
   let verdictLabel: string;
-  if (netSavingsUsd >= 15 || savingsPct >= 18) {
-    verdict = "great_deal";
-    verdictLabel =
-      opts.mode === "in_japan"
-        ? "Strong In-Japan pickup — ¥0 international shipping & no US duty."
-        : "Worth ordering from Amazon JP — bundle beats US retail even with DDP.";
-  } else if (netSavingsUsd >= 0) {
-    verdict = "modest_savings";
-    verdictLabel =
-      opts.mode === "in_japan"
-        ? "Modest savings — check convenience vs. luggage space."
-        : "Borderline — add 1–2 lightweight stationery/J-Beauty fillers to amortize the $22 base box.";
+
+  if (netSavingsUsd >= 30 || savingsPct >= 25) {
+    verdict = "great_haul";
+    verdictLabel = withinAllowance
+      ? `Strong Japan haul — saving ~$${netSavingsUsd.toFixed(0)} vs. US retail and still inside your $${allowanceUsd} duty-free allowance.`
+      : `Saving ~$${netSavingsUsd.toFixed(0)} vs. US retail — note you are $${Math.abs(allowanceRemainingUsd).toFixed(0)} over the $${allowanceUsd} US duty-free limit.`;
+  } else if (netSavingsUsd > 0) {
+    verdict = "solid_savings";
+    verdictLabel = withinAllowance
+      ? `Solid ~$${netSavingsUsd.toFixed(0)} savings with ¥0 hotel/konbini delivery and no tax-free kiosk wait.`
+      : `Saving ~$${netSavingsUsd.toFixed(0)} vs. US — keep an eye on the $${allowanceUsd} US duty-free limit.`;
   } else {
-    verdict = "buy_us";
-    verdictLabel =
-      opts.mode === "in_japan"
-        ? "Higher than typical US price — compare live before ordering."
-        : "Buy on Amazon US Prime (or bundle more items) — shipping wipes out savings on this cart.";
+    verdict = "check_us";
+    verdictLabel = "Near or above US retail — double-check live Amazon JP vs. US Prime prices before packing it.";
   }
 
   return {
-    mode: opts.mode,
     itemCount,
     subtotalYen,
     subtotalUsd,
-    estimatedShippingUsd,
-    shippingPerItemUsd,
-    estimatedDutyUsd,
-    totalLandedUsd,
     usComparisonUsd,
     netSavingsUsd,
     savingsPct,
+    allowanceUsd,
+    allowanceRemainingUsd,
+    withinAllowance,
     verdict,
     verdictLabel,
   };
 }
 
 function parseIsoDay(iso: string): number | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso.trim())) return null;
-  const [y, m, d] = iso.trim().split("-").map(Number);
-  const ts = Date.UTC(y, m - 1, d);
-  return Number.isNaN(ts) ? null : ts;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (!m) return null;
+  const dt = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Number.isNaN(dt) ? null : dt;
 }
 
-function formatIsoDay(ts: number): string {
-  return new Date(ts).toISOString().slice(0, 10);
+function formatIsoDay(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function evaluateKonbiniWindow(
   checkInIso: string,
@@ -286,40 +263,45 @@ export function evaluateKonbiniWindow(
 ): KonbiniCheckResult {
   const checkIn = parseIsoDay(checkInIso);
   const checkOut = parseIsoDay(checkOutIso);
-  const order = parseIsoDay(orderDateIso);
-  if (checkIn === null || checkOut === null || order === null || checkOut < checkIn) {
+  const orderDate = parseIsoDay(orderDateIso);
+
+  if (checkIn === null || checkOut === null || orderDate === null || checkOut < checkIn) {
     return {
       status: "invalid",
       message: "Enter valid check-in, check-out, and planned order dates.",
-      recommendedOrderWindow: "Order 1–2 days before arrival.",
+      recommendedOrderWindow: "—",
     };
   }
 
-  const DAY = 86_400_000;
-  // Assume ~1–2 days domestic Amazon JP shipping + 3-day Konbini hold.
-  const estDelivery = order + DAY;
-  const holdExpiry = estDelivery + 3 * DAY;
-  const windowStart = formatIsoDay(checkIn - 2 * DAY);
-  const windowEnd = formatIsoDay(Math.max(checkIn - 2 * DAY, checkOut - 2 * DAY));
-  const recommendedOrderWindow = `${windowStart} to ${windowEnd}`;
+  const earliestRecommended = checkIn - 2 * DAY_MS;
+  const latestRecommended = Math.max(earliestRecommended, checkOut - 2 * DAY_MS);
+  const recommendedOrderWindow = `${formatIsoDay(earliestRecommended)} to ${formatIsoDay(latestRecommended)}`;
 
-  if (holdExpiry < checkIn) {
+  const estArrival = orderDate + 1.5 * DAY_MS;
+  const estReturnCutoff = estArrival + 3 * DAY_MS;
+
+  if (estReturnCutoff < checkIn) {
     return {
       status: "too_early",
-      message: `Risky: Konbinis/lockers only hold packages ~3–4 days. An order placed ${orderDateIso} would likely expire around ${formatIsoDay(holdExpiry)} before you check in on ${checkInIso}.`,
+      message:
+        "Too early: Lawson, FamilyMart, and Amazon Lockers typically hold parcels for only 3–4 days. This order risks being returned before you land.",
       recommendedOrderWindow,
     };
   }
-  if (estDelivery > checkOut) {
+
+  if (estArrival > checkOut) {
     return {
       status: "too_late",
-      message: `Too late: Estimated delivery (${formatIsoDay(estDelivery)}) may arrive after check-out (${checkOutIso}). Order earlier or pick a locker near your next hotel.`,
+      message:
+        "Too late: standard delivery may arrive after you check out. Order earlier or ship to your next hotel.",
       recommendedOrderWindow,
     };
   }
+
   return {
     status: "safe",
-    message: `Good window: Assuming ~1-day JP shipping, delivery hits ~${formatIsoDay(estDelivery)} and holds through ~${formatIsoDay(holdExpiry)} during your stay.`,
+    message:
+      "Good window: your parcel should arrive inside the 3–4 day konbini/locker hold window during your stay.",
     recommendedOrderWindow,
   };
 }
@@ -327,18 +309,20 @@ export function evaluateKonbiniWindow(
 export function formatHotelDeliveryNote(opts: {
   guestName: string;
   checkIn: string;
-  reservationNumber: string;
+  reservationNumber?: string;
 }): string {
-  const name = opts.guestName.trim() || "YOUR FULL NAME (as on passport)";
+  const name = opts.guestName.trim() || "YOUR NAME (AS ON PASSPORT)";
   const date = opts.checkIn.trim() || "YYYY-MM-DD";
-  const res = opts.reservationNumber.trim() || "RESERVATION #";
+  const res = opts.reservationNumber?.trim() || "CONFIRMATION #";
+
   return [
-    `Address Line 2 / Delivery Note:`,
-    `Guest: ${name} | Check-in: ${date} | Res: ${res}`,
+    `【Hotel Delivery Note / ホテル配送メモ】`,
+    `Guest Name (宿泊者名): ${name}`,
+    `Check-in Date (チェックイン日): ${date}`,
+    `Reservation # (予約番号): ${res}`,
     ``,
-    `Optional Japanese message for hotel front desk email:`,
-    `宿泊予定の ${name} と申します（チェックイン: ${date} / 予約番号: ${res}）。`,
-    `Amazon.co.jpからの荷物（1箱）をホテル宛にお送りしてもよろしいでしょうか？`,
-    `お忙しいところ恐縮ですが、ご確認をお願いいたします。`,
+    `To Front Desk / フロントデスク御中:`,
+    `Could you please hold this Amazon.co.jp parcel until my check-in? Thank you!`,
+    `チェックイン日までお荷物をお預かりいただけますと幸いです。よろしくお願いいたします。`,
   ].join("\n");
 }

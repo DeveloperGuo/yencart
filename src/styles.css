@@ -620,54 +620,34 @@ body {
   margin-bottom: 10px;
 }
 
-/* Minimalist Visual Catalog Cards */
+/* Compact High-Density Catalog Cards */
 .catalog-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 14px;
+  gap: 11px;
 }
 
 .item-card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  overflow: hidden;
+  border-radius: 11px;
+  padding: 12px 13px;
   display: flex;
   flex-direction: column;
+  gap: 6px;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .item-card:hover {
   border-color: var(--border-strong);
-  box-shadow: 0 8px 22px rgba(20, 22, 27, 0.06);
+  box-shadow: 0 6px 18px rgba(20, 22, 27, 0.05);
 }
 
-.card-visual {
-  position: relative;
-  height: 76px;
+.card-top {
   display: flex;
+  justify-content: space-between;
   align-items: center;
-  justify-content: center;
-  border-bottom: 1px solid var(--border);
-}
-
-.card-visual svg {
-  height: 62px;
-  width: auto;
-}
-
-.card-badge {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-}
-
-.item-body {
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  flex: 1;
+  gap: 8px;
 }
 
 .item-cat {
@@ -676,25 +656,34 @@ body {
   color: var(--ink-muted);
   text-transform: uppercase;
   letter-spacing: 0.05em;
+  background: var(--surface-tint);
+  padding: 2px 7px;
+  border-radius: 4px;
+}
+
+.item-head {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
 .item-brand {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--indigo);
-  margin: 0;
 }
 
 .item-title {
   margin: 0;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
-  line-height: 1.28;
+  line-height: 1.25;
 }
 
 .item-why {
-  margin: 2px 0 4px;
-  font-size: 13px;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
   color: var(--ink-muted);
   flex: 1;
 }
@@ -703,14 +692,14 @@ body {
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 700;
-  padding: 3px 7px;
-  border-radius: 5px;
+  padding: 2px 7px;
+  border-radius: 4px;
   letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 .badge-excl { background: var(--vermilion-soft); color: var(--vermilion); }
-.badge-duty { background: var(--indigo-soft); color: var(--indigo); }
-.badge-warn { background: var(--amber-soft); color: var(--amber); }
+.badge-trip { background: var(--indigo-soft); color: var(--indigo); }
 
 .price-block {
   display: flex;
@@ -1338,22 +1327,32 @@ body {
   border: 1px solid var(--border);
 }
 
-.verdict-card[data-verdict="great_deal"] {
+.verdict-card[data-verdict="great_haul"] {
   background: var(--matcha-soft);
   border-color: var(--matcha);
   color: #12473a;
 }
 
-.verdict-card[data-verdict="modest_savings"] {
+.verdict-card[data-verdict="solid_savings"] {
+  background: var(--indigo-soft);
+  border-color: #9ab0c9;
+  color: var(--indigo);
+}
+
+.verdict-card[data-verdict="check_us"] {
   background: var(--amber-soft);
   border-color: var(--amber);
   color: #6b3f04;
 }
 
-.verdict-card[data-verdict="buy_us"] {
-  background: var(--vermilion-soft);
-  border-color: var(--vermilion);
-  color: #7d211d;
+.allowance-row {
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+  font-weight: 700;
+}
+
+.allowance-warn {
+  color: var(--amber);
 }
 
 .verdict-card strong {

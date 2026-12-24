@@ -13,11 +13,10 @@ import {
   buildAmazonJpEventUrl,
   buildAmazonJpUrl,
   buildAmazonUsUrl,
-  calculateBundle,
+  calculateTripHaul,
   evaluateKonbiniWindow,
   formatHotelDeliveryNote,
-  type BundleEntry,
-  type BuyerMode,
+  type HaulEntry,
 } from "./lib/calculator";
 import {
   DEFAULT_FX_RATE,
@@ -28,14 +27,23 @@ import {
   usdToJpy,
   type FxQuote,
 } from "./lib/fx";
-import { getCategoryVisual } from "./ui/illustrations";
 
 type ActiveTab = "finds" | "deals" | "tools";
-type SortMode = "biggest_gap" | "featured" | "lowest_jp";
+type SortMode = "biggest_usd_saved" | "biggest_pct" | "lowest_jp" | "featured" | "exclusives_first";
+
+function detectPricesEnabled(): boolean {
+  if (!SITE_CONFIG.showReferencePrices) return false;
+  if (typeof window !== "undefined") {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("noprices") === "1") return false;
+  }
+  return true;
+}
+
+const PRICES_ENABLED = detectPricesEnabled();
 
 interface AppState {
   tab: ActiveTab;
-  mode: BuyerMode;
   category: CategoryId | "all";
   search: string;
   exclusivesOnly: boolean;
@@ -47,7 +55,7 @@ interface AppState {
   fxUsConvertInput: string;
   fxUsCompareInput: string;
   fxActiveItem: CatalogItem | null;
-  bundle: BundleEntry[];
+  haul: HaulEntry[];
   guestName: string;
   checkIn: string;
   checkOut: string;
@@ -93,6 +101,11 @@ function usd(n: number): string {
   return `${sign}$${Math.abs(n).toFixed(2)}`;
 }
 
+function usdWhole(n: number): string {
+  const sign = n < 0 ? "-" : "";
+  return `${sign}$${Math.round(Math.abs(n)).toLocaleString("en-US")}`;
+}
+
 function yen(n: number): string {
   return `¥${Math.round(n).toLocaleString("en-US")}`;
 }
@@ -109,23 +122,19 @@ const todayIso = new Date().toISOString().slice(0, 10);
 const initialCachedFx = loadCachedFx();
 const initialRate = initialCachedFx?.rate ?? DEFAULT_FX_RATE;
 
-const SAMPLE_SINGLE_ITEM: BundleEntry = {
-  id: "pilot-iroshizuku-50ml",
-  name: "Sample Filler Bottle (Stationery)",
-  category: "stationery",
-  jpYen: 1550,
-  usUsd: 28,
-  weightUnits: 0.9,
-  quantity: 1,
-};
+const SAMPLE_HAUL: HaulEntry[] = [
+  { id: "biore-uv-aqua-rich", name: "Kao Biore — Biore UV Aqua Rich (2-Pack)", category: "jbeauty", jpYen: 1950, usUsd: 30, quantity: 1 },
+  { id: "pilot-iroshizuku-50ml", name: "Pilot — Iroshizuku Ink (50ml)", category: "stationery", jpYen: 2000, usUsd: 28, quantity: 1 },
+  { id: "ishiya-shiroi-koibito", name: "Ishiya — Shiroi Koibito (24pc)", category: "snacks", jpYen: 2160, usUsd: 42, quantity: 1 },
+  { id: "marna-shupatto-bag", name: "Marna — Shupatto Tote (L)", category: "bags_travel", jpYen: 2980, usUsd: 38, quantity: 1 },
+];
 
 const state: AppState = {
   tab: parseTabFromHash(typeof window !== "undefined" ? window.location.hash : ""),
-  mode: "ship_us",
   category: "all",
   search: "",
   exclusivesOnly: false,
-  sortBy: "biggest_gap",
+  sortBy: PRICES_ENABLED ? "biggest_usd_saved" : "featured",
   fxYenPerUsd: initialRate,
   fxQuote: initialCachedFx ?? {
     rate: DEFAULT_FX_RATE,
@@ -137,7 +146,7 @@ const state: AppState = {
   fxUsConvertInput: formatUsdInput(jpyToUsd(3000, initialRate)),
   fxUsCompareInput: "",
   fxActiveItem: null,
-  bundle: [{ ...SAMPLE_SINGLE_ITEM }],
+  haul: SAMPLE_HAUL.map((e) => ({ ...e })),
   guestName: "",
   checkIn: addDaysIso(todayIso, 14),
   checkOut: addDaysIso(todayIso, 21),
@@ -158,7 +167,14 @@ function getFilteredItems(): CatalogItem[] {
     return true;
   });
 
-  if (state.sortBy === "biggest_gap") {
+  if (state.sortBy === "biggest_usd_saved") {
+    return [...filtered].sort((a, b) => {
+      const diffA = quickCompareJpVsUs(a.typicalJpYen, a.typicalUsUsd, state.fxYenPerUsd).diffUsd;
+      const diffB = quickCompareJpVsUs(b.typicalJpYen, b.typicalUsUsd, state.fxYenPerUsd).diffUsd;
+      return diffB - diffA;
+    });
+  }
+  if (state.sortBy === "biggest_pct") {
     return [...filtered].sort((a, b) => {
       const pctA = quickCompareJpVsUs(a.typicalJpYen, a.typicalUsUsd, state.fxYenPerUsd).pctDiff;
       const pctB = quickCompareJpVsUs(b.typicalJpYen, b.typicalUsUsd, state.fxYenPerUsd).pctDiff;
@@ -168,34 +184,33 @@ function getFilteredItems(): CatalogItem[] {
   if (state.sortBy === "lowest_jp") {
     return [...filtered].sort((a, b) => a.typicalJpYen - b.typicalJpYen);
   }
+  if (state.sortBy === "exclusives_first") {
+    return [...filtered].sort((a, b) => Number(b.japanExclusive) - Number(a.japanExclusive));
+  }
   return filtered;
 }
 
 function getCardBadge(item: CatalogItem): { label: string; cls: string } | null {
+  if (item.useInJapan) return { label: "Use In Japan", cls: "badge-trip" };
   if (item.japanExclusive) return { label: "Japan Exclusive", cls: "badge-excl" };
-  if (MARKETS.jp.categoryDutyRates[item.category] === 0) {
-    return { label: "0% US Duty", cls: "badge-duty" };
-  }
-  if (!item.amazonGlobalDdp) return { label: "Best In-Japan", cls: "badge-warn" };
   return null;
 }
 
-function addItemToBundle(item: CatalogItem): void {
-  const existing = state.bundle.find((b) => b.id === item.id);
+function addItemToHaul(item: CatalogItem): void {
+  const existing = state.haul.find((b) => b.id === item.id);
   if (existing) {
     existing.quantity += 1;
   } else {
-    state.bundle.push({
+    state.haul.push({
       id: item.id,
       name: `${item.brand} — ${item.name}`,
       category: item.category,
       jpYen: item.typicalJpYen,
       usUsd: item.typicalUsUsd,
-      weightUnits: item.weightUnits,
       quantity: 1,
     });
   }
-  renderCalculator();
+  renderHaulTracker();
 }
 
 function setActiveTab(nextTab: ActiveTab, updateHash = true): void {
@@ -243,7 +258,7 @@ function setFxRate(newRate: number, source?: FxQuote["source"]): void {
   if (calcFxInput && document.activeElement !== calcFxInput) {
     calcFxInput.value = formatRateLabel(state.fxYenPerUsd);
   }
-  updateCalcSummary();
+  updateHaulSummary();
 }
 
 function updateFxToggleLabel(): void {
@@ -311,10 +326,7 @@ function renderFxDrawerContext(): void {
     slot.innerHTML = "";
     return;
   }
-  const jpUrl = buildAmazonJpUrl(item, {
-    tag: SITE_CONFIG.jpTag,
-    ddpOnly: state.mode === "ship_us" && item.amazonGlobalDdp,
-  });
+  const jpUrl = buildAmazonJpUrl(item, { tag: SITE_CONFIG.jpTag });
   const usUrl = buildAmazonUsUrl(item, { tag: SITE_CONFIG.usTag });
   slot.hidden = false;
   slot.innerHTML = `
@@ -349,9 +361,28 @@ function setFxDrawerOpen(open: boolean, focusInput = false): void {
   }
 }
 
+function renderSortOptions(): string {
+  if (PRICES_ENABLED) {
+    return `
+      <option value="biggest_usd_saved"${state.sortBy === "biggest_usd_saved" ? " selected" : ""}>Biggest $ saved</option>
+      <option value="biggest_pct"${state.sortBy === "biggest_pct" ? " selected" : ""}>Biggest % off</option>
+      <option value="lowest_jp"${state.sortBy === "lowest_jp" ? " selected" : ""}>Lowest price</option>
+      <option value="featured"${state.sortBy === "featured" ? " selected" : ""}>Featured</option>
+    `;
+  }
+  return `
+    <option value="featured"${state.sortBy === "featured" ? " selected" : ""}>Featured</option>
+    <option value="exclusives_first"${state.sortBy === "exclusives_first" ? " selected" : ""}>Exclusives first</option>
+  `;
+}
+
 function renderShell(root: HTMLElement): void {
   const goldboxUrl = buildAmazonJpEventUrl("/gp/goldbox", { tag: SITE_CONFIG.jpTag });
   const bestSellersUrl = buildAmazonJpEventUrl("/gp/bestsellers", { tag: SITE_CONFIG.jpTag });
+
+  const disclosureText = PRICES_ENABLED
+    ? SITE_CONFIG.disclosure
+    : "As an Amazon Associate (Amazon.co.jp & Amazon.com), we may earn a commission from qualifying purchases. Click any item to see live prices on Amazon.";
 
   root.innerHTML = `
     <header class="topbar">
@@ -436,11 +467,11 @@ function renderShell(root: HTMLElement): void {
       <!-- TAB 1: FINDS -->
       <section data-view="finds" class="view-section">
         <div class="hero-compact">
-          <h1>Japan exclusives &amp; smarter Amazon JP finds.</h1>
+          <h1>Order Japan favorites straight to your hotel or konbini.</h1>
           <p class="hero-sub">
-            Curated domestic picks from Japan. Tap <strong>¥ ⇄ $</strong> anytime to convert live yen prices on your phone.
+            Skip crowded souvenir hunting — ¥0 domestic delivery, USD price comparisons, and a live <strong>¥ ⇄ $</strong> converter on your phone.
           </p>
-          <p class="disclosure-quiet">${esc(SITE_CONFIG.disclosure)}</p>
+          <p class="disclosure-quiet">${esc(disclosureText)}</p>
         </div>
 
         <div class="deals-strip">
@@ -456,11 +487,9 @@ function renderShell(root: HTMLElement): void {
         </div>
 
         <div class="filter-bar">
-          <input id="search-input" class="search-input" type="search" placeholder="Search Pilot, Biore, Seiko, Tojiro, matcha..." />
+          <input id="search-input" class="search-input" type="search" placeholder="Search Biore, Pilot, Tojiro, Shiroi Koibito, Seiko..." />
           <select id="sort-select" class="sort-select" aria-label="Sort finds">
-            <option value="biggest_gap"${state.sortBy === "biggest_gap" ? " selected" : ""}>Biggest % gap</option>
-            <option value="featured"${state.sortBy === "featured" ? " selected" : ""}>Featured</option>
-            <option value="lowest_jp"${state.sortBy === "lowest_jp" ? " selected" : ""}>Lowest JP ¥</option>
+            ${renderSortOptions()}
           </select>
           <button type="button" id="exclusives-toggle" class="toggle-pill">Exclusives Only</button>
         </div>
@@ -475,9 +504,9 @@ function renderShell(root: HTMLElement): void {
       <section data-view="deals" class="view-section" hidden>
         <div class="section-head">
           <div>
-            <h2>Deals, Time Sales &amp; Point-Up Hub</h2>
+            <h2>Deals, Best Sellers &amp; Sale Calendar</h2>
             <p>
-              Direct links into official Amazon Japan sale pages. Check live discounts directly on Amazon.co.jp.
+              Direct links into official Amazon Japan deal and category hubs. Always check live discounts on Amazon.co.jp.
             </p>
           </div>
         </div>
@@ -486,23 +515,19 @@ function renderShell(root: HTMLElement): void {
 
       <!-- TAB 3: TOOLS -->
       <section data-view="tools" class="view-section" hidden>
-        <div class="section-head tools-head">
+        <div class="section-head">
           <div>
-            <h2>Shipping, Tariff &amp; Japan Pickup Tools</h2>
+            <h2>In-Japan Delivery &amp; Trip Haul Tools</h2>
             <p>
-              Plan US-shipped bundles with estimated DDP costs, or switch to In-Japan mode for ¥0 hotel &amp; konbini locker pickup.
+              Plan your hotel or Lawson/FamilyMart deliveries, track your <strong>$800 US duty-free allowance</strong>, and skip airport tax-free lines when it's not worth it.
             </p>
-          </div>
-          <div class="mode-panel">
-            <div class="mode-switch" id="mode-switch"></div>
-            <p class="mode-caption" id="mode-caption"></p>
           </div>
         </div>
 
         <div class="tool-block">
-          <h3 class="tool-title">Bundle &amp; DDP Tariff Break-Even Calculator</h3>
+          <h3 class="tool-title">In-Japan Haul &amp; $800 Duty-Free Allowance Estimator</h3>
           <p class="tool-sub">
-            Single low-ticket items lose money to international shipping — stack 3–5 lightweight fillers to see net savings flip green.
+            Shipping to your Japan hotel or konbini is usually ¥0 (orders ≥ ¥3,500 or JP Prime). Plug in live prices to track your suitcase total and savings vs. US retail.
           </p>
           <div class="calc-layout">
             <div class="panel" id="calc-left"></div>
@@ -511,30 +536,34 @@ function renderShell(root: HTMLElement): void {
         </div>
 
         <div class="tool-block">
-          <h3 class="tool-title">Visiting Japan? Hotel &amp; Konbini Guide</h3>
+          <h3 class="tool-title">Hotel Delivery Label &amp; Konbini Hold Checker</h3>
           <p class="tool-sub">
-            Ship domestic-only matcha, snacks, skincare, and luggage straight to your hotel or a Lawson/FamilyMart locker for ¥0 shipping.
+            Copy a bilingual note for your hotel front desk, or time your Lawson/FamilyMart/Amazon Locker pickup inside the 3–4 day hold window.
           </p>
           <div class="guide-grid">
             <div class="panel" id="hotel-helper"></div>
             <div class="panel" id="konbini-helper"></div>
           </div>
+        </div>
+
+        <div class="tool-block">
+          <h3 class="tool-title">Nov 2026 Japan Tax-Free vs. Amazon JP Cheat Sheet</h3>
           <div class="checklist">
             <div class="check-card">
-              <strong>1. Switch to English</strong>
-              <p>Every Amazon JP link here adds <code>language=en_US</code>, or toggle English inside the Amazon Shopping app region menu.</p>
+              <strong>1. Nov 2026 Airport Refund Rule</strong>
+              <p>Stores now charge full tax upfront (10% general / 8% food). Claiming the refund requires airport customs kiosks before bag drop — minus ~1.5–2% handling fees.</p>
             </div>
             <div class="check-card">
-              <strong>2. Always Pay in JPY</strong>
-              <p>Skip Amazon Currency Converter at checkout and let a no-foreign-transaction-fee card convert yen at a sharper rate.</p>
+              <strong>2. Using It in Japan? Not Tax-Free</strong>
+              <p>Sunscreen, skincare, umbrellas, totes, and mugs opened during your trip don't qualify for tax-free anyway — order them on Amazon JP guilt-free.</p>
             </div>
             <div class="check-card">
-              <strong>3. DDP Filter for US Shipping</strong>
-              <p>In Ship-to-US mode, links filter to <em>Ships from &amp; sold by Amazon.co.jp</em> so import fees are prepaid with zero surprise courier bills.</p>
+              <strong>3. Under ¥5,000 Per Store?</strong>
+              <p>Single drugstore, pen, and snack buys miss the ¥5,000 store minimum. Amazon JP delivers free over ¥3,500 (or JP Prime trial) straight to your hotel.</p>
             </div>
             <div class="check-card">
-              <strong>4. Check Your Pickup Barcode</strong>
-              <p>Konbini pickup barcodes live in your Amazon JP app inbox / shipment email. Clerks scan it and hand you the box in 10 seconds.</p>
+              <strong>4. Always Pay in JPY</strong>
+              <p>Decline Amazon Currency Converter at checkout and charge in JPY on a no-foreign-transaction-fee card for the sharpest rate.</p>
             </div>
           </div>
         </div>
@@ -546,7 +575,7 @@ function renderShell(root: HTMLElement): void {
         <div>
           <strong>${esc(SITE_CONFIG.name)}</strong> — ${esc(SITE_CONFIG.tagline)}
         </div>
-        <div>${esc(SITE_CONFIG.disclosure)}</div>
+        <div>${esc(disclosureText)}</div>
       </div>
     </footer>
   `;
@@ -654,34 +683,6 @@ function renderShell(root: HTMLElement): void {
   syncTabVisibility();
 }
 
-function renderModeSwitch(): void {
-  const sw = document.getElementById("mode-switch")!;
-  const caption = document.getElementById("mode-caption")!;
-  sw.innerHTML = `
-    <button type="button" class="mode-btn${state.mode === "ship_us" ? " active" : ""}" data-mode="ship_us">
-      Ship to US (DDP)
-      <span>DHL box + est. US duty</span>
-    </button>
-    <button type="button" class="mode-btn${state.mode === "in_japan" ? " active" : ""}" data-mode="in_japan">
-      In Japan Now
-      <span>¥0 hotel / konbini pickup</span>
-    </button>
-  `;
-  caption.textContent =
-    state.mode === "ship_us"
-      ? "Amazon JP links apply the direct merchant filter (DDP) where eligible."
-      : "Shipping & US duties set to $0 for local hotel or konbini pickup.";
-
-  sw.querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.mode = btn.dataset.mode as BuyerMode;
-      renderModeSwitch();
-      renderCatalog();
-      renderCalculator();
-    });
-  });
-}
-
 function renderDealsHub(): void {
   const host = document.getElementById("deals-content")!;
   const featured = DEAL_HUBS.find((h) => h.highlight) ?? DEAL_HUBS[0];
@@ -764,58 +765,59 @@ function renderValueStrip(item: CatalogItem): string {
     const hasBoth = Boolean(lp.jpYen && lp.usUsd);
     const cmp = hasBoth ? quickCompareJpVsUs(lp.jpYen!, lp.usUsd!, state.fxYenPerUsd) : null;
     const pctRounded = cmp ? Math.round(cmp.pctDiff) : 0;
+    const showGreen = cmp && cmp.cheaperOn === "jp" && pctRounded >= 5;
     return `
       <div class="price-block">
         <div class="price-compare-box">
           <div class="price-col">
             <span class="price-col-label">Amazon JP</span>
-            <strong>${lp.jpYen ? yen(lp.jpYen) : "—"}</strong>
-            <small>${cmp ? `≈ ${usd(cmp.jpInUsd)}` : "Live"}</small>
+            <strong>${cmp ? `≈ ${usd(cmp.jpInUsd)}` : lp.jpYen ? yen(lp.jpYen) : "—"}</strong>
+            <small>${lp.jpYen ? yen(lp.jpYen) : "Live"}</small>
           </div>
           <div class="price-col">
             <span class="price-col-label">Amazon US</span>
             <strong>${lp.usUsd ? usd(lp.usUsd) : "—"}</strong>
             <small>${lp.asOf ? esc(lp.asOf) : "Live"}</small>
           </div>
-          <div class="${cmp && cmp.cheaperOn === "jp" && pctRounded >= 5 ? "pct-pill" : "pct-pill pct-pill-muted"}">
+          <div class="${showGreen ? "pct-pill" : "pct-pill pct-pill-muted"}">
             ${
-              cmp && cmp.cheaperOn === "jp" && pctRounded >= 5
-                ? `<strong>~${pctRounded}% less</strong><small>Save ~${usd(cmp.diffUsd)}</small>`
+              showGreen && cmp
+                ? `<strong>~${pctRounded}% less</strong><small>Save ~${usdWhole(cmp.diffUsd)}</small>`
                 : `<strong>${esc(item.priceTier)}</strong><small>${item.japanExclusive ? "JP Excl." : "Compare"}</small>`
             }
           </div>
         </div>
-        <div class="price-ref-note">Live Amazon data${lp.asOf ? ` as of ${esc(lp.asOf)}` : ""} · Rate ¥${esc(formatRateLabel(state.fxYenPerUsd))}/$1</div>
+        <div class="price-ref-note">Live Amazon data${lp.asOf ? ` as of ${esc(lp.asOf)}` : ""} · ¥${esc(formatRateLabel(state.fxYenPerUsd))}/$1</div>
       </div>
     `;
   }
 
-  if (SITE_CONFIG.showReferencePrices) {
+  if (PRICES_ENABLED) {
     const cmp = quickCompareJpVsUs(item.typicalJpYen, item.typicalUsUsd, state.fxYenPerUsd);
     const pctRounded = Math.round(cmp.pctDiff);
-    const showGreenPct = cmp.cheaperOn === "jp" && pctRounded >= 5;
+    const showGreen = cmp.cheaperOn === "jp" && pctRounded >= 5;
     return `
       <div class="price-block">
         <div class="price-compare-box">
           <div class="price-col">
-            <span class="price-col-label">JP Retail</span>
-            <strong>${yen(item.typicalJpYen)}</strong>
-            <small>≈ ${usd(cmp.jpInUsd)}</small>
+            <span class="price-col-label">In Japan</span>
+            <strong>≈ ${usd(cmp.jpInUsd)}</strong>
+            <small>${yen(item.typicalJpYen)}</small>
           </div>
           <div class="price-col">
             <span class="price-col-label">US Retail</span>
             <strong>${usd(item.typicalUsUsd)}</strong>
             <small>Ref. US</small>
           </div>
-          <div class="${showGreenPct ? "pct-pill" : "pct-pill pct-pill-muted"}">
+          <div class="${showGreen ? "pct-pill" : "pct-pill pct-pill-muted"}">
             ${
-              showGreenPct
-                ? `<strong>~${pctRounded}% less</strong><small>Save ~${usd(cmp.diffUsd)}</small>`
+              showGreen
+                ? `<strong>~${pctRounded}% less</strong><small>Save ~${usdWhole(cmp.diffUsd)}</small>`
                 : `<strong>${esc(item.priceTier)}</strong><small>${item.japanExclusive ? "JP Excl." : "Compare"}</small>`
             }
           </div>
         </div>
-        <div class="price-ref-note">Ref. JP/US retail at ¥${esc(formatRateLabel(state.fxYenPerUsd))}/$1 · Check live price on Amazon</div>
+        <div class="price-ref-note">Ref. JP/US retail (¥${esc(formatRateLabel(state.fxYenPerUsd))}/$1) · Check live price on Amazon</div>
       </div>
     `;
   }
@@ -832,7 +834,9 @@ function renderCatalog(): void {
   const grid = document.getElementById("catalog-grid")!;
   const countEl = document.getElementById("catalog-count")!;
   const items = getFilteredItems();
-  countEl.textContent = `Showing ${items.length} of ${CATALOG_ITEMS.length} finds`;
+  countEl.textContent = PRICES_ENABLED
+    ? `Showing ${items.length} of ${CATALOG_ITEMS.length} finds`
+    : `Showing ${items.length} of ${CATALOG_ITEMS.length} finds · Live prices on Amazon`;
 
   if (items.length === 0) {
     grid.innerHTML = `<div class="empty-state">No matches for your current filters. Clear search or toggle to view all ${CATALOG_ITEMS.length} finds.</div>`;
@@ -842,34 +846,29 @@ function renderCatalog(): void {
   grid.innerHTML = items
     .map((item) => {
       const cat = CATEGORY_MAP.get(item.category)!;
-      const visual = getCategoryVisual(item.category);
       const badge = getCardBadge(item);
-      const jpUrl = buildAmazonJpUrl(item, {
-        tag: SITE_CONFIG.jpTag,
-        ddpOnly: state.mode === "ship_us" && item.amazonGlobalDdp,
-      });
+      const jpUrl = buildAmazonJpUrl(item, { tag: SITE_CONFIG.jpTag });
       const usUrl = buildAmazonUsUrl(item, { tag: SITE_CONFIG.usTag });
 
       return `
         <article class="item-card">
-          <div class="card-visual" style="background:${visual.bg};">
-            ${visual.svg}
-            ${badge ? `<span class="badge ${badge.cls} card-badge">${esc(badge.label)}</span>` : ""}
-          </div>
-          <div class="item-body">
+          <div class="card-top">
             <span class="item-cat">${esc(cat.shortLabel)}</span>
-            <p class="item-brand">${esc(item.brand)}</p>
+            ${badge ? `<span class="badge ${badge.cls}">${esc(badge.label)}</span>` : ""}
+          </div>
+          <div class="item-head">
+            <span class="item-brand">${esc(item.brand)}</span>
             <h3 class="item-title">${esc(item.name)}</h3>
-            <p class="item-why">${esc(item.whyWorthIt)}${item.voltageWarning ? ` <em>(${esc(item.voltageWarning)})</em>` : ""}</p>
-            ${renderValueStrip(item)}
-            <div class="item-actions">
-              <a class="btn btn-jp" href="${esc(jpUrl)}" target="_blank" rel="noopener noreferrer sponsored">
-                Check Live Price on Amazon JP →
-              </a>
-              <div class="action-row">
-                <a class="btn btn-quiet" href="${esc(usUrl)}" target="_blank" rel="noopener noreferrer sponsored">Compare US</a>
-                <button type="button" class="btn btn-quiet btn-fx-check" data-fx-item="${esc(item.id)}">¥ ⇄ $ Check</button>
-              </div>
+          </div>
+          <p class="item-why">${esc(item.whyWorthIt)}${item.voltageWarning ? ` <em>(${esc(item.voltageWarning)})</em>` : ""}</p>
+          ${renderValueStrip(item)}
+          <div class="item-actions">
+            <a class="btn btn-jp" href="${esc(jpUrl)}" target="_blank" rel="noopener noreferrer sponsored">
+              Check Live Price on Amazon JP →
+            </a>
+            <div class="action-row">
+              <a class="btn btn-quiet" href="${esc(usUrl)}" target="_blank" rel="noopener noreferrer sponsored">Compare US</a>
+              <button type="button" class="btn btn-quiet btn-fx-check" data-fx-item="${esc(item.id)}">¥ ⇄ $ Check</button>
             </div>
           </div>
         </article>
@@ -882,48 +881,63 @@ function renderCatalog(): void {
       const item = CATALOG_ITEMS.find((i) => i.id === btn.dataset.fxItem);
       if (!item) return;
       state.fxActiveItem = item;
-      state.fxJpInput = String(item.typicalJpYen);
-      state.fxUsConvertInput = formatUsdInput(jpyToUsd(item.typicalJpYen, state.fxYenPerUsd));
-      state.fxUsCompareInput = String(item.typicalUsUsd);
+      if (PRICES_ENABLED) {
+        state.fxJpInput = String(item.typicalJpYen);
+        state.fxUsConvertInput = formatUsdInput(jpyToUsd(item.typicalJpYen, state.fxYenPerUsd));
+        state.fxUsCompareInput = String(item.typicalUsUsd);
+      } else {
+        state.fxJpInput = "";
+        state.fxUsConvertInput = "";
+        state.fxUsCompareInput = "";
+      }
       setFxDrawerOpen(true, true);
     });
   });
 }
 
-function updateCalcSummary(): void {
+function updateHaulSummary(): void {
   const right = document.getElementById("calc-right");
   if (!right) return;
-  const result = calculateBundle(state.bundle, {
-    mode: state.mode,
+  const result = calculateTripHaul(state.haul, {
     fxYenPerUsd: state.fxYenPerUsd,
-    marketId: "jp",
+    allowanceUsd: MARKETS.jp.usDutyFreeAllowanceUsd,
   });
+
+  const heading =
+    result.verdict === "great_haul"
+      ? "Great Japan Hotel Haul"
+      : result.verdict === "solid_savings"
+        ? "Solid In-Japan Savings"
+        : result.verdict === "check_us"
+          ? "Double-Check Live US Price"
+          : "Ready to Track Your Haul";
 
   right.innerHTML = `
     <div class="verdict-card" data-verdict="${result.verdict}">
-      <strong>${result.verdict === "great_deal" ? "Worth Ordering from Amazon JP" : result.verdict === "modest_savings" ? "Borderline Savings" : result.verdict === "buy_us" ? "Buy on Amazon US Instead" : "Ready to Calculate"}</strong>
+      <strong>${heading}</strong>
       <span>${esc(result.verdictLabel)}</span>
     </div>
     <div class="ledger">
-      <div class="ledger-row"><span>Items in cart</span><span>${result.itemCount}</span></div>
-      <div class="ledger-row"><span>Amazon JP subtotal</span><span>${yen(result.subtotalYen)} (${usd(result.subtotalUsd)})</span></div>
-      <div class="ledger-row"><span>Est. DHL shipping</span><span>${usd(result.estimatedShippingUsd)}</span></div>
-      <div class="ledger-row"><span>Shipping per item</span><span>${result.itemCount > 0 ? usd(result.shippingPerItemUsd) : "$0.00"}</span></div>
-      <div class="ledger-row"><span>Est. US import duty</span><span>${usd(result.estimatedDutyUsd)}</span></div>
-      <div class="ledger-row total"><span>Est. Total Landed</span><span>${usd(result.totalLandedUsd)}</span></div>
-      <div class="ledger-row"><span>Amazon US comparison</span><span>${usd(result.usComparisonUsd)}</span></div>
+      <div class="ledger-row"><span>Items in haul</span><span>${result.itemCount}</span></div>
+      <div class="ledger-row"><span>Domestic JP delivery</span><span class="savings-pos">¥0 (≥ ¥3,500)</span></div>
+      <div class="ledger-row total"><span>Total in Japan</span><span>${usd(result.subtotalUsd)} (${yen(result.subtotalYen)})</span></div>
+      <div class="ledger-row"><span>US retail comparison</span><span>${usd(result.usComparisonUsd)}</span></div>
       <div class="ledger-row savings ${result.netSavingsUsd >= 0 ? "savings-pos" : "savings-neg"}">
-        <span>Net Est. Savings</span>
+        <span>Est. Savings vs. US</span>
         <span>${usd(result.netSavingsUsd)} (${result.savingsPct.toFixed(0)}%)</span>
+      </div>
+      <div class="ledger-row allowance-row ${result.withinAllowance ? "savings-pos" : "allowance-warn"}">
+        <span>$${result.allowanceUsd} US Duty-Free Left</span>
+        <span>${result.withinAllowance ? usd(result.allowanceRemainingUsd) : `Over by ${usd(Math.abs(result.allowanceRemainingUsd))}`}</span>
       </div>
     </div>
     <p class="calc-footnote">
-      Editable planning numbers (${state.mode === "in_japan" ? "shipping & duty set to $0 in In-Japan mode" : "0% duty on books, est. ~12.5% on skincare/stationery"}). AmazonGlobal DDP confirms exact checkout fees.
+      Editable planning numbers at ¥${esc(formatRateLabel(state.fxYenPerUsd))}/$1. Always check live prices on Amazon.co.jp before checkout.
     </p>
   `;
 }
 
-function renderCalculator(): void {
+function renderHaulTracker(): void {
   const left = document.getElementById("calc-left")!;
 
   left.innerHTML = `
@@ -933,9 +947,8 @@ function renderCalculator(): void {
         <input id="fx-input" class="input-sm" type="number" inputmode="decimal" min="50" max="400" step="0.5" value="${esc(formatRateLabel(state.fxYenPerUsd))}" />
       </div>
       <div class="preset-btns">
-        <button type="button" class="btn" id="test-single-btn">Test 1 Item</button>
-        <button type="button" class="btn" id="load-sample-btn">Test 4-Item Haul</button>
-        <button type="button" class="btn" id="clear-bundle-btn">Clear</button>
+        <button type="button" class="btn" id="load-sample-btn">Sample 4-Item Haul</button>
+        <button type="button" class="btn" id="clear-haul-btn">Clear</button>
       </div>
     </div>
 
@@ -951,15 +964,15 @@ function renderCalculator(): void {
 
     <div class="bundle-list" id="bundle-list">
       ${
-        state.bundle.length === 0
-          ? `<div class="empty-state" style="padding:20px;">Your calculator is empty. Quick-add a catalog item above or enter a custom item below.</div>`
-          : state.bundle
+        state.haul.length === 0
+          ? `<div class="empty-state" style="padding:20px;">Your haul list is empty. Quick-add a catalog item above or enter a custom item below.</div>`
+          : state.haul
               .map(
                 (entry) => `
                   <div class="bundle-row">
                     <div class="bundle-name">
                       <strong>${esc(entry.name)}</strong>
-                      <small>${esc(CATEGORY_MAP.get(entry.category)?.shortLabel ?? entry.category)} · Est. duty ${(MARKETS.jp.categoryDutyRates[entry.category] * 100).toFixed(1)}%</small>
+                      <small>${esc(CATEGORY_MAP.get(entry.category)?.shortLabel ?? entry.category)}</small>
                     </div>
                     <div class="inline-prices">
                       <label>JP ¥<input class="input-mini" type="number" inputmode="decimal" min="0" step="100" data-jp-id="${esc(entry.id)}" value="${Math.round(entry.jpYen)}" /></label>
@@ -988,7 +1001,7 @@ function renderCalculator(): void {
     </form>
   `;
 
-  updateCalcSummary();
+  updateHaulSummary();
 
   left.querySelector<HTMLInputElement>("#fx-input")?.addEventListener("input", (ev) => {
     const val = Number((ev.target as HTMLInputElement).value);
@@ -1002,74 +1015,64 @@ function renderCalculator(): void {
     const id = sel?.value;
     if (!id) return;
     const item = CATALOG_ITEMS.find((i) => i.id === id);
-    if (item) addItemToBundle(item);
-  });
-
-  left.querySelector("#test-single-btn")?.addEventListener("click", () => {
-    state.bundle = [{ ...SAMPLE_SINGLE_ITEM }];
-    renderCalculator();
+    if (item) addItemToHaul(item);
   });
 
   left.querySelector("#load-sample-btn")?.addEventListener("click", () => {
-    state.bundle = [
-      { id: "sample-pen", name: "Hypothetical JDM Pen", category: "stationery", jpYen: 13200, usUsd: 215, weightUnits: 0.6, quantity: 1 },
-      { id: "sample-uv", name: "Hypothetical UV Skincare (2pk)", category: "jbeauty", jpYen: 2000, usUsd: 38, weightUnits: 0.6, quantity: 1 },
-      { id: "sample-ink", name: "Hypothetical Ink Bottle", category: "stationery", jpYen: 1550, usUsd: 28, weightUnits: 0.9, quantity: 1 },
-      { id: "sample-book", name: "Hypothetical Artbook (0% Duty)", category: "books", jpYen: 3200, usUsd: 40, weightUnits: 1.2, quantity: 1 },
-    ];
-    renderCalculator();
+    state.haul = SAMPLE_HAUL.map((e) => ({ ...e }));
+    renderHaulTracker();
   });
 
-  left.querySelector("#clear-bundle-btn")?.addEventListener("click", () => {
-    state.bundle = [];
-    renderCalculator();
+  left.querySelector("#clear-haul-btn")?.addEventListener("click", () => {
+    state.haul = [];
+    renderHaulTracker();
   });
 
   left.querySelectorAll<HTMLInputElement>("[data-jp-id]").forEach((input) => {
     input.addEventListener("input", () => {
-      const target = state.bundle.find((b) => b.id === input.dataset.jpId);
+      const target = state.haul.find((b) => b.id === input.dataset.jpId);
       const val = Number(input.value);
       if (target && Number.isFinite(val) && val >= 0) {
         target.jpYen = val;
-        updateCalcSummary();
+        updateHaulSummary();
       }
     });
   });
 
   left.querySelectorAll<HTMLInputElement>("[data-us-id]").forEach((input) => {
     input.addEventListener("input", () => {
-      const target = state.bundle.find((b) => b.id === input.dataset.usId);
+      const target = state.haul.find((b) => b.id === input.dataset.usId);
       const val = Number(input.value);
       if (target && Number.isFinite(val) && val >= 0) {
         target.usUsd = val;
-        updateCalcSummary();
+        updateHaulSummary();
       }
     });
   });
 
   left.querySelectorAll<HTMLButtonElement>("[data-inc]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const target = state.bundle.find((b) => b.id === btn.dataset.inc);
+      const target = state.haul.find((b) => b.id === btn.dataset.inc);
       if (target) target.quantity += 1;
-      renderCalculator();
+      renderHaulTracker();
     });
   });
 
   left.querySelectorAll<HTMLButtonElement>("[data-dec]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const idx = state.bundle.findIndex((b) => b.id === btn.dataset.dec);
+      const idx = state.haul.findIndex((b) => b.id === btn.dataset.dec);
       if (idx >= 0) {
-        if (state.bundle[idx].quantity <= 1) state.bundle.splice(idx, 1);
-        else state.bundle[idx].quantity -= 1;
+        if (state.haul[idx].quantity <= 1) state.haul.splice(idx, 1);
+        else state.haul[idx].quantity -= 1;
       }
-      renderCalculator();
+      renderHaulTracker();
     });
   });
 
   left.querySelectorAll<HTMLButtonElement>("[data-rem]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      state.bundle = state.bundle.filter((b) => b.id !== btn.dataset.rem);
-      renderCalculator();
+      state.haul = state.haul.filter((b) => b.id !== btn.dataset.rem);
+      renderHaulTracker();
     });
   });
 
@@ -1077,20 +1080,19 @@ function renderCalculator(): void {
     ev.preventDefault();
     const form = new FormData(ev.currentTarget as HTMLFormElement);
     const name = String(form.get("name") ?? "").trim();
-    const category = String(form.get("category") ?? "stationery") as CategoryId;
+    const category = String(form.get("category") ?? "jbeauty") as CategoryId;
     const jpYen = Number(form.get("jpYen"));
     const usUsd = Number(form.get("usUsd"));
     if (!name || !(jpYen > 0) || !(usUsd > 0)) return;
-    state.bundle.push({
+    state.haul.push({
       id: `custom-${Date.now()}`,
       name,
       category,
       jpYen,
       usUsd,
-      weightUnits: 0.8,
       quantity: 1,
     });
-    renderCalculator();
+    renderHaulTracker();
   });
 }
 
@@ -1188,11 +1190,10 @@ function bootstrap(): void {
   const root = document.getElementById("app");
   if (!root) throw new Error("Missing #app container.");
   renderShell(root);
-  renderModeSwitch();
   renderDealsHub();
   renderFilters();
   renderCatalog();
-  renderCalculator();
+  renderHaulTracker();
   renderHotelHelper();
   renderKonbiniHelper();
   hydrateLiveFx();
