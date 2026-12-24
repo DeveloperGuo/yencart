@@ -31,6 +31,7 @@ import {
 import { getCategoryVisual } from "./ui/illustrations";
 
 type ActiveTab = "finds" | "deals" | "tools";
+type SortMode = "biggest_gap" | "featured" | "lowest_jp";
 
 interface AppState {
   tab: ActiveTab;
@@ -38,6 +39,7 @@ interface AppState {
   category: CategoryId | "all";
   search: string;
   exclusivesOnly: boolean;
+  sortBy: SortMode;
   fxYenPerUsd: number;
   fxQuote: FxQuote;
   fxOpen: boolean;
@@ -123,6 +125,7 @@ const state: AppState = {
   category: "all",
   search: "",
   exclusivesOnly: false,
+  sortBy: "biggest_gap",
   fxYenPerUsd: initialRate,
   fxQuote: initialCachedFx ?? {
     rate: DEFAULT_FX_RATE,
@@ -144,7 +147,7 @@ const state: AppState = {
 
 function getFilteredItems(): CatalogItem[] {
   const q = state.search.trim().toLowerCase();
-  return CATALOG_ITEMS.filter((item) => {
+  const filtered = CATALOG_ITEMS.filter((item) => {
     if (state.category !== "all" && item.category !== state.category) return false;
     if (state.exclusivesOnly && !item.japanExclusive) return false;
     if (q) {
@@ -154,6 +157,18 @@ function getFilteredItems(): CatalogItem[] {
     }
     return true;
   });
+
+  if (state.sortBy === "biggest_gap") {
+    return [...filtered].sort((a, b) => {
+      const pctA = quickCompareJpVsUs(a.typicalJpYen, a.typicalUsUsd, state.fxYenPerUsd).pctDiff;
+      const pctB = quickCompareJpVsUs(b.typicalJpYen, b.typicalUsUsd, state.fxYenPerUsd).pctDiff;
+      return pctB - pctA;
+    });
+  }
+  if (state.sortBy === "lowest_jp") {
+    return [...filtered].sort((a, b) => a.typicalJpYen - b.typicalJpYen);
+  }
+  return filtered;
 }
 
 function getCardBadge(item: CatalogItem): { label: string; cls: string } | null {
@@ -223,6 +238,7 @@ function setFxRate(newRate: number, source?: FxQuote["source"]): void {
   }
   updateFxToggleLabel();
   updateFxDrawerDynamicParts();
+  renderCatalog();
   const calcFxInput = document.getElementById("fx-input") as HTMLInputElement | null;
   if (calcFxInput && document.activeElement !== calcFxInput) {
     calcFxInput.value = formatRateLabel(state.fxYenPerUsd);
@@ -269,6 +285,10 @@ function updateFxDrawerDynamicParts(): void {
   const jpInput = document.getElementById("fx-jpy-input") as HTMLInputElement | null;
   if (jpInput && document.activeElement !== jpInput) {
     jpInput.value = state.fxJpInput;
+  }
+  const cmpInput = document.getElementById("fx-us-compare-input") as HTMLInputElement | null;
+  if (cmpInput && document.activeElement !== cmpInput) {
+    cmpInput.value = state.fxUsCompareInput;
   }
   const rateInput = document.getElementById("fx-rate-override") as HTMLInputElement | null;
   if (rateInput && document.activeElement !== rateInput) {
@@ -331,7 +351,7 @@ function setFxDrawerOpen(open: boolean, focusInput = false): void {
 
 function renderShell(root: HTMLElement): void {
   const goldboxUrl = buildAmazonJpEventUrl("/gp/goldbox", { tag: SITE_CONFIG.jpTag });
-  const pointUpUrl = buildAmazonJpEventUrl("/lm/events/campaign", { tag: SITE_CONFIG.jpTag });
+  const bestSellersUrl = buildAmazonJpEventUrl("/gp/bestsellers", { tag: SITE_CONFIG.jpTag });
 
   root.innerHTML = `
     <header class="topbar">
@@ -425,10 +445,10 @@ function renderShell(root: HTMLElement): void {
 
         <div class="deals-strip">
           <a class="strip-link" href="${esc(goldboxUrl)}" target="_blank" rel="noopener noreferrer sponsored">
-            Today's Time Sales →
+            Today's Deals →
           </a>
-          <a class="strip-link" href="${esc(pointUpUrl)}" target="_blank" rel="noopener noreferrer sponsored">
-            Point-Up Bonus →
+          <a class="strip-link" href="${esc(bestSellersUrl)}" target="_blank" rel="noopener noreferrer sponsored">
+            Best Sellers →
           </a>
           <button type="button" class="strip-link strip-link-muted" id="strip-calendar-btn">
             Sale Calendar
@@ -437,6 +457,11 @@ function renderShell(root: HTMLElement): void {
 
         <div class="filter-bar">
           <input id="search-input" class="search-input" type="search" placeholder="Search Pilot, Biore, Seiko, Tojiro, matcha..." />
+          <select id="sort-select" class="sort-select" aria-label="Sort finds">
+            <option value="biggest_gap"${state.sortBy === "biggest_gap" ? " selected" : ""}>Biggest % gap</option>
+            <option value="featured"${state.sortBy === "featured" ? " selected" : ""}>Featured</option>
+            <option value="lowest_jp"${state.sortBy === "lowest_jp" ? " selected" : ""}>Lowest JP ¥</option>
+          </select>
           <button type="button" id="exclusives-toggle" class="toggle-pill">Exclusives Only</button>
         </div>
         <div id="category-row" class="category-row"></div>
@@ -600,6 +625,12 @@ function renderShell(root: HTMLElement): void {
     renderCatalog();
   });
 
+  const sortSelect = root.querySelector<HTMLSelectElement>("#sort-select")!;
+  sortSelect.addEventListener("change", () => {
+    state.sortBy = sortSelect.value as SortMode;
+    renderCatalog();
+  });
+
   const exclBtn = root.querySelector<HTMLButtonElement>("#exclusives-toggle")!;
   exclBtn.addEventListener("click", () => {
     state.exclusivesOnly = !state.exclusivesOnly;
@@ -653,19 +684,22 @@ function renderModeSwitch(): void {
 
 function renderDealsHub(): void {
   const host = document.getElementById("deals-content")!;
-  const pointUp = DEAL_HUBS.find((h) => h.id === "pointup")!;
-  const gridHubs = DEAL_HUBS.filter((h) => h.id !== "pointup");
-  const pointUpUrl = buildAmazonJpEventUrl(pointUp.path, { tag: SITE_CONFIG.jpTag });
+  const featured = DEAL_HUBS.find((h) => h.highlight) ?? DEAL_HUBS[0];
+  const gridHubs = DEAL_HUBS.filter((h) => h.id !== featured.id);
+  const featuredUrl = buildAmazonJpEventUrl(featured.path, {
+    tag: SITE_CONFIG.jpTag,
+    node: featured.node,
+  });
 
   host.innerHTML = `
     <div class="pointup-banner">
       <div>
-        <span class="pointup-tag">Pro Tip Before Checkout</span>
-        <h3>${esc(pointUp.title)}</h3>
-        <p>${esc(pointUp.subtitle)}</p>
+        <span class="pointup-tag">Live Every Day</span>
+        <h3>${esc(featured.title)}</h3>
+        <p>${esc(featured.subtitle)}</p>
       </div>
-      <a class="btn btn-primary" href="${esc(pointUpUrl)}" target="_blank" rel="noopener noreferrer sponsored">
-        ${esc(pointUp.cta)}
+      <a class="btn btn-primary" href="${esc(featuredUrl)}" target="_blank" rel="noopener noreferrer sponsored">
+        ${esc(featured.cta)}
       </a>
     </div>
 
@@ -727,16 +761,65 @@ function renderFilters(): void {
 function renderValueStrip(item: CatalogItem): string {
   const lp = item.livePrice;
   if (lp && (lp.jpYen || lp.usUsd)) {
-    const parts: string[] = [];
-    if (lp.jpYen) parts.push(`JP ${yen(lp.jpYen)}`);
-    if (lp.usUsd) parts.push(`US ${usd(lp.usUsd)}`);
+    const hasBoth = Boolean(lp.jpYen && lp.usUsd);
+    const cmp = hasBoth ? quickCompareJpVsUs(lp.jpYen!, lp.usUsd!, state.fxYenPerUsd) : null;
+    const pctRounded = cmp ? Math.round(cmp.pctDiff) : 0;
     return `
-      <div class="spread-box">
-        <span class="spread-main">${esc(parts.join(" · "))}</span>
-        ${lp.asOf ? `<span class="tier-text">${esc(lp.asOf)}</span>` : `<span class="tier-text">${esc(item.priceTier)}</span>`}
+      <div class="price-block">
+        <div class="price-compare-box">
+          <div class="price-col">
+            <span class="price-col-label">Amazon JP</span>
+            <strong>${lp.jpYen ? yen(lp.jpYen) : "—"}</strong>
+            <small>${cmp ? `≈ ${usd(cmp.jpInUsd)}` : "Live"}</small>
+          </div>
+          <div class="price-col">
+            <span class="price-col-label">Amazon US</span>
+            <strong>${lp.usUsd ? usd(lp.usUsd) : "—"}</strong>
+            <small>${lp.asOf ? esc(lp.asOf) : "Live"}</small>
+          </div>
+          <div class="${cmp && cmp.cheaperOn === "jp" && pctRounded >= 5 ? "pct-pill" : "pct-pill pct-pill-muted"}">
+            ${
+              cmp && cmp.cheaperOn === "jp" && pctRounded >= 5
+                ? `<strong>~${pctRounded}% less</strong><small>Save ~${usd(cmp.diffUsd)}</small>`
+                : `<strong>${esc(item.priceTier)}</strong><small>${item.japanExclusive ? "JP Excl." : "Compare"}</small>`
+            }
+          </div>
+        </div>
+        <div class="price-ref-note">Live Amazon data${lp.asOf ? ` as of ${esc(lp.asOf)}` : ""} · Rate ¥${esc(formatRateLabel(state.fxYenPerUsd))}/$1</div>
       </div>
     `;
   }
+
+  if (SITE_CONFIG.showReferencePrices) {
+    const cmp = quickCompareJpVsUs(item.typicalJpYen, item.typicalUsUsd, state.fxYenPerUsd);
+    const pctRounded = Math.round(cmp.pctDiff);
+    const showGreenPct = cmp.cheaperOn === "jp" && pctRounded >= 5;
+    return `
+      <div class="price-block">
+        <div class="price-compare-box">
+          <div class="price-col">
+            <span class="price-col-label">JP Retail</span>
+            <strong>${yen(item.typicalJpYen)}</strong>
+            <small>≈ ${usd(cmp.jpInUsd)}</small>
+          </div>
+          <div class="price-col">
+            <span class="price-col-label">US Retail</span>
+            <strong>${usd(item.typicalUsUsd)}</strong>
+            <small>Ref. US</small>
+          </div>
+          <div class="${showGreenPct ? "pct-pill" : "pct-pill pct-pill-muted"}">
+            ${
+              showGreenPct
+                ? `<strong>~${pctRounded}% less</strong><small>Save ~${usd(cmp.diffUsd)}</small>`
+                : `<strong>${esc(item.priceTier)}</strong><small>${item.japanExclusive ? "JP Excl." : "Compare"}</small>`
+            }
+          </div>
+        </div>
+        <div class="price-ref-note">Ref. JP/US retail at ¥${esc(formatRateLabel(state.fxYenPerUsd))}/$1 · Check live price on Amazon</div>
+      </div>
+    `;
+  }
+
   return `
     <div class="spread-box">
       <span class="spread-main">${esc(item.spreadLabel)}</span>
@@ -781,7 +864,7 @@ function renderCatalog(): void {
             ${renderValueStrip(item)}
             <div class="item-actions">
               <a class="btn btn-jp" href="${esc(jpUrl)}" target="_blank" rel="noopener noreferrer sponsored">
-                View on Amazon JP →
+                Check Live Price on Amazon JP →
               </a>
               <div class="action-row">
                 <a class="btn btn-quiet" href="${esc(usUrl)}" target="_blank" rel="noopener noreferrer sponsored">Compare US</a>
@@ -799,6 +882,9 @@ function renderCatalog(): void {
       const item = CATALOG_ITEMS.find((i) => i.id === btn.dataset.fxItem);
       if (!item) return;
       state.fxActiveItem = item;
+      state.fxJpInput = String(item.typicalJpYen);
+      state.fxUsConvertInput = formatUsdInput(jpyToUsd(item.typicalJpYen, state.fxYenPerUsd));
+      state.fxUsCompareInput = String(item.typicalUsUsd);
       setFxDrawerOpen(true, true);
     });
   });

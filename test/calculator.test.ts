@@ -57,8 +57,11 @@ describe("affiliate URL builders", () => {
     const smile = buildAmazonJpEventUrl("/events/smilesale");
     expect(smile).toBe("https://www.amazon.co.jp/events/smilesale?language=en_US");
 
-    const pointUp = buildAmazonJpEventUrl("/lm/events/campaign", { tag: "yencart-22" });
-    expect(pointUp).toBe("https://www.amazon.co.jp/lm/events/campaign?language=en_US&tag=yencart-22");
+    const amazonPoints = buildAmazonJpEventUrl("/amazonpoints", { tag: "yencart-22" });
+    expect(amazonPoints).toBe("https://www.amazon.co.jp/amazonpoints?language=en_US&tag=yencart-22");
+
+    const beautyBest = buildAmazonJpEventUrl("/gp/bestsellers/beauty", { tag: "yencart-22" });
+    expect(beautyBest).toBe("https://www.amazon.co.jp/gp/bestsellers/beauty?language=en_US&tag=yencart-22");
 
     const cat = buildAmazonJpEventUrl("/b", { node: "57239051", tag: "yencart-22" });
     const parsedCat = new URL(cat);
@@ -67,7 +70,9 @@ describe("affiliate URL builders", () => {
     expect(parsedCat.searchParams.get("language")).toBe("en_US");
     expect(parsedCat.searchParams.get("tag")).toBe("yencart-22");
 
-    expect(DEAL_HUBS.length).toBe(6);
+    expect(DEAL_HUBS.length).toBe(7);
+    expect(DEAL_HUBS.some((h) => h.path === "/lm/events/campaign")).toBe(false);
+    expect(DEAL_HUBS.some((h) => h.node === "3833951")).toBe(false);
     expect(SALE_CALENDAR.length).toBe(6);
   });
 });

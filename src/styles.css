@@ -534,6 +534,25 @@ body {
   border-color: var(--vermilion);
 }
 
+.sort-select {
+  appearance: auto;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sort-select:focus {
+  outline: 2px solid rgba(200, 62, 55, 0.22);
+  border-color: var(--vermilion);
+}
+
 .toggle-pill {
   appearance: none;
   border: 1px solid var(--border-strong);
@@ -692,6 +711,94 @@ body {
 .badge-excl { background: var(--vermilion-soft); color: var(--vermilion); }
 .badge-duty { background: var(--indigo-soft); color: var(--indigo); }
 .badge-warn { background: var(--amber-soft); color: var(--amber); }
+
+.price-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.price-compare-box {
+  background: #f5f3ee;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 10px;
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 8px;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.price-col {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+  min-width: 0;
+}
+
+.price-col-label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.price-col strong {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink);
+  margin-top: 1px;
+}
+
+.price-col small {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.pct-pill {
+  background: var(--matcha-soft);
+  color: #145a48;
+  border: 1px solid rgba(31, 111, 91, 0.28);
+  border-radius: 8px;
+  padding: 5px 8px;
+  text-align: center;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.pct-pill strong {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.pct-pill small {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0.9;
+}
+
+.pct-pill-muted {
+  background: var(--surface);
+  color: var(--ink-muted);
+  border-color: var(--border-strong);
+}
+
+.price-ref-note {
+  font-size: 10px;
+  color: var(--ink-muted);
+  opacity: 0.85;
+  padding: 0 2px;
+}
 
 .spread-box {
   background: var(--surface-tint);
@@ -883,7 +990,7 @@ body {
 
 .deals-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 12px;
   margin-bottom: 16px;
 }
@@ -1480,7 +1587,17 @@ body {
   .input-mini,
   .custom-form input,
   .custom-form select,
-  .quick-add-row select {
+  .quick-add-row select,
+  .sort-select {
     font-size: 16px;
+  }
+  .filter-bar {
+    flex-wrap: wrap;
+  }
+  .filter-bar .search-input {
+    flex: 1 1 100%;
+  }
+  .filter-bar .sort-select {
+    flex: 1;
   }
 }
