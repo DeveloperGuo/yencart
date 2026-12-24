@@ -27,20 +27,37 @@ import {
   usdToJpy,
   type FxQuote,
 } from "./lib/fx";
+import { buildShareUrl, parseUrlState, type AppTab } from "./lib/urlState";
+import { renderItemThumb } from "./ui/thumbnails";
 
-type ActiveTab = "finds" | "deals" | "tools";
+type ActiveTab = AppTab;
 type SortMode = "biggest_usd_saved" | "biggest_pct" | "lowest_jp" | "featured" | "exclusives_first";
 
-function detectPricesEnabled(): boolean {
-  if (!SITE_CONFIG.showReferencePrices) return false;
-  if (typeof window !== "undefined") {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("noprices") === "1") return false;
-  }
-  return true;
-}
+const VALID_CATEGORY_IDS = CATEGORIES.map((c) => c.id);
+const initialUrlState =
+  typeof window !== "undefined"
+    ? parseUrlState(window.location.search, window.location.hash, VALID_CATEGORY_IDS)
+    : {
+        tab: "finds" as ActiveTab,
+        category: "all" as const,
+        search: "",
+        exclusivesOnly: false,
+        sortBy: undefined,
+        noPrices: false,
+      };
 
-const PRICES_ENABLED = detectPricesEnabled();
+const PRICES_ENABLED = SITE_CONFIG.showReferencePrices && !initialUrlState.noPrices;
+const DEFAULT_SORT: SortMode = PRICES_ENABLED ? "biggest_usd_saved" : "featured";
+const ALLOWED_SORTS: readonly SortMode[] = PRICES_ENABLED
+  ? ["biggest_usd_saved", "biggest_pct", "lowest_jp", "featured"]
+  : ["featured", "exclusives_first"];
+
+function resolveInitialSort(raw?: string): SortMode {
+  if (raw && (ALLOWED_SORTS as readonly string[]).includes(raw)) {
+    return raw as SortMode;
+  }
+  return DEFAULT_SORT;
+}
 
 interface AppState {
   tab: ActiveTab;
@@ -70,12 +87,31 @@ function addDaysIso(baseIso: string, delta: number): string {
 }
 
 function parseTabFromHash(hash: string): ActiveTab {
-  const clean = hash.replace(/^#/, "").trim().toLowerCase();
-  if (clean === "deals") return "deals";
-  if (clean === "tools" || clean === "calculator" || clean === "pickup-guide") {
-    return "tools";
+  return parseUrlState("", hash, VALID_CATEGORY_IDS).tab;
+}
+
+function getCurrentShareUrl(): string {
+  if (typeof window === "undefined") return "";
+  return buildShareUrl(
+    window.location.href,
+    {
+      tab: state.tab,
+      category: state.category,
+      search: state.search,
+      exclusivesOnly: state.exclusivesOnly,
+      sortBy: state.sortBy,
+      noPrices: initialUrlState.noPrices,
+    },
+    DEFAULT_SORT,
+  );
+}
+
+function syncUrlState(): void {
+  if (typeof window === "undefined") return;
+  const next = getCurrentShareUrl();
+  if (next && next !== window.location.href) {
+    window.history.replaceState(null, "", next);
   }
-  return "finds";
 }
 
 function formatFxSource(source: FxQuote["source"]): string {
@@ -130,11 +166,11 @@ const SAMPLE_HAUL: HaulEntry[] = [
 ];
 
 const state: AppState = {
-  tab: parseTabFromHash(typeof window !== "undefined" ? window.location.hash : ""),
-  category: "all",
-  search: "",
-  exclusivesOnly: false,
-  sortBy: PRICES_ENABLED ? "biggest_usd_saved" : "featured",
+  tab: initialUrlState.tab,
+  category: initialUrlState.category,
+  search: initialUrlState.search,
+  exclusivesOnly: initialUrlState.exclusivesOnly,
+  sortBy: resolveInitialSort(initialUrlState.sortBy),
   fxYenPerUsd: initialRate,
   fxQuote: initialCachedFx ?? {
     rate: DEFAULT_FX_RATE,
@@ -217,10 +253,7 @@ function setActiveTab(nextTab: ActiveTab, updateHash = true): void {
   if (state.tab === nextTab && !updateHash) return;
   state.tab = nextTab;
   if (updateHash && typeof window !== "undefined") {
-    const targetHash = `#${nextTab}`;
-    if (window.location.hash !== targetHash) {
-      window.history.replaceState(null, "", targetHash);
-    }
+    syncUrlState();
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
   }
   syncTabVisibility();
@@ -487,15 +520,16 @@ function renderShell(root: HTMLElement): void {
         </div>
 
         <div class="filter-bar">
-          <input id="search-input" class="search-input" type="search" placeholder="Search Biore, Pilot, Tojiro, Shiroi Koibito, Seiko..." />
+          <input id="search-input" class="search-input" type="search" value="${esc(state.search)}" placeholder="Search Biore, Fino, Pilot, Green Bell, Ichiran, Seiko..." />
           <select id="sort-select" class="sort-select" aria-label="Sort finds">
             ${renderSortOptions()}
           </select>
-          <button type="button" id="exclusives-toggle" class="toggle-pill">Exclusives Only</button>
+          <button type="button" id="exclusives-toggle" class="toggle-pill${state.exclusivesOnly ? " active" : ""}">Exclusives Only</button>
         </div>
         <div id="category-row" class="category-row"></div>
         <div class="catalog-meta">
           <span id="catalog-count"></span>
+          <button type="button" id="copy-link-btn" class="copy-link-btn">Copy link</button>
         </div>
         <div id="catalog-grid" class="catalog-grid"></div>
       </section>
@@ -651,12 +685,14 @@ function renderShell(root: HTMLElement): void {
   const searchInput = root.querySelector<HTMLInputElement>("#search-input")!;
   searchInput.addEventListener("input", () => {
     state.search = searchInput.value;
+    syncUrlState();
     renderCatalog();
   });
 
   const sortSelect = root.querySelector<HTMLSelectElement>("#sort-select")!;
   sortSelect.addEventListener("change", () => {
     state.sortBy = sortSelect.value as SortMode;
+    syncUrlState();
     renderCatalog();
   });
 
@@ -664,7 +700,20 @@ function renderShell(root: HTMLElement): void {
   exclBtn.addEventListener("click", () => {
     state.exclusivesOnly = !state.exclusivesOnly;
     exclBtn.classList.toggle("active", state.exclusivesOnly);
+    syncUrlState();
     renderCatalog();
+  });
+
+  const copyLinkBtn = root.querySelector<HTMLButtonElement>("#copy-link-btn")!;
+  copyLinkBtn.addEventListener("click", () => {
+    const shareUrl = getCurrentShareUrl();
+    void navigator.clipboard?.writeText(shareUrl).catch(() => {});
+    copyLinkBtn.textContent = "Copied!";
+    copyLinkBtn.classList.add("copied");
+    window.setTimeout(() => {
+      copyLinkBtn.textContent = "Copy link";
+      copyLinkBtn.classList.remove("copied");
+    }, 1800);
   });
 
   window.addEventListener("hashchange", () => {
@@ -753,6 +802,7 @@ function renderFilters(): void {
   catRow.querySelectorAll<HTMLButtonElement>("[data-cat]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.category = btn.dataset.cat as CategoryId | "all";
+      syncUrlState();
       renderFilters();
       renderCatalog();
     });
@@ -856,9 +906,12 @@ function renderCatalog(): void {
             <span class="item-cat">${esc(cat.shortLabel)}</span>
             ${badge ? `<span class="badge ${badge.cls}">${esc(badge.label)}</span>` : ""}
           </div>
-          <div class="item-head">
-            <span class="item-brand">${esc(item.brand)}</span>
-            <h3 class="item-title">${esc(item.name)}</h3>
+          <div class="item-identity">
+            <div class="item-thumb">${renderItemThumb(item)}</div>
+            <div class="item-head">
+              <span class="item-brand">${esc(item.brand)}</span>
+              <h3 class="item-title">${esc(item.name)}</h3>
+            </div>
           </div>
           <p class="item-why">${esc(item.whyWorthIt)}${item.voltageWarning ? ` <em>(${esc(item.voltageWarning)})</em>` : ""}</p>
           ${renderValueStrip(item)}
