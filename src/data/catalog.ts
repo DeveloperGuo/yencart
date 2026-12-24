@@ -29,6 +29,12 @@ export interface CatalogItem {
   usQuery: string;
   asinJp?: string;
   asinUs?: string;
+  /** Future slot for live timestamped Amazon Creators API pricing (unset pre-API). */
+  livePrice?: {
+    jpYen?: number;
+    usUsd?: number;
+    asOf?: string;
+  };
   /** Relative editorial tier shown on cards (pre-API compliant, no hardcoded price). */
   priceTier: PriceTier;
   /** Strictly qualitative spread label shown on cards (no dollar/yen figures). */
