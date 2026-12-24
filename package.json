@@ -1,0 +1,19 @@
+{
+  "name": "yencart",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Curated Amazon Japan vs. US exclusives, DDP tariff bundle calculator, and hotel/konbini delivery guide",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "verify": "npm test && npm run build"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vite": "^6.0.0",
+    "vitest": "^2.1.8"
+  }
+}
