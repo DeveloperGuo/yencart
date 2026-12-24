@@ -1,8 +1,17 @@
 import "./styles.css";
 import { MARKETS, type CategoryId } from "./config/markets";
 import { SITE_CONFIG } from "./config/site";
-import { CATALOG_ITEMS, CATEGORIES, CATEGORY_MAP, type CatalogItem } from "./data/catalog";
 import {
+  CATALOG_ITEMS,
+  CATEGORIES,
+  CATEGORY_MAP,
+  PRICE_TIER_LABELS,
+  type CatalogItem,
+} from "./data/catalog";
+import {
+  DEAL_HUBS,
+  SALE_CALENDAR,
+  buildAmazonJpEventUrl,
   buildAmazonJpUrl,
   buildAmazonUsUrl,
   calculateBundle,
@@ -37,6 +46,16 @@ function addDaysIso(baseIso: string, delta: number): string {
 
 const todayIso = new Date().toISOString().slice(0, 10);
 
+const SAMPLE_SINGLE_ITEM: BundleEntry = {
+  id: "pilot-iroshizuku-50ml",
+  name: "Sample Filler Bottle (Stationery)",
+  category: "stationery",
+  jpYen: 1550,
+  usUsd: 28,
+  weightUnits: 0.9,
+  quantity: 1,
+};
+
 const state: AppState = {
   mode: "ship_us",
   category: "all",
@@ -46,18 +65,7 @@ const state: AppState = {
   ddpOnly: false,
   hotelBestOnly: false,
   fxYenPerUsd: MARKETS.jp.defaultFxToUsd,
-  bundle: [
-    // Start with one single cheap item so users immediately feel the break-even lesson
-    {
-      id: "pilot-iroshizuku-50ml",
-      name: "Pilot — Iroshizuku Fountain Pen Ink (50ml Bottle)",
-      category: "stationery",
-      jpYen: 1550,
-      usUsd: 28,
-      weightUnits: 0.9,
-      quantity: 1,
-    },
-  ],
+  bundle: [{ ...SAMPLE_SINGLE_ITEM }],
   guestName: "",
   checkIn: addDaysIso(todayIso, 14),
   checkOut: addDaysIso(todayIso, 21),
@@ -91,7 +99,7 @@ function getFilteredItems(): CatalogItem[] {
     if (state.ddpOnly && !item.amazonGlobalDdp) return false;
     if (state.hotelBestOnly && !item.hotelKonbiniBest) return false;
     if (q) {
-      const hay = `${item.name} ${item.brand} ${item.whyWorthIt} ${item.tags.join(" ")}`.toLowerCase();
+      const hay = `${item.name} ${item.brand} ${item.whyWorthIt} ${item.spreadLabel} ${item.tags.join(" ")}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -128,6 +136,7 @@ function renderShell(root: HTMLElement): void {
           <span>${esc(SITE_CONFIG.name)}</span>
         </a>
         <nav class="nav-links">
+          <a href="#deals">Deals &amp; Sales</a>
           <a href="#catalog">Catalog (${CATALOG_ITEMS.length})</a>
           <a href="#calculator">DDP Calculator</a>
           <a href="#pickup-guide">Hotel &amp; Konbini Guide</a>
@@ -138,13 +147,13 @@ function renderShell(root: HTMLElement): void {
 
     <main id="top" class="container">
       <section class="hero">
-        <div class="hero-eyebrow">No Scraped Prices · Honest Landed-Cost Math · Post-De-Minimis Ready</div>
+        <div class="hero-eyebrow">100% Amazon Associates Safe · No Scraped Prices · Post-De-Minimis Ready</div>
         <div class="hero-grid">
           <div>
             <h1>Japan exclusives worth buying on Amazon.co.jp — and when to buy US Prime instead.</h1>
             <p class="hero-sub">
-              Compare curated domestic-market steals across stationery, J-Beauty, JDM watches, knives, and travel gear.
-              Bundle items to amortize international shipping, or switch to In-Japan mode for ¥0 hotel &amp; konbini pickup.
+              Discover curated domestic-market picks across stationery, J-Beauty, JDM watches, knives, and travel gear.
+              Shop official Amazon JP sale events, plug live checkout prices into the landed-cost calculator, or switch to In-Japan mode for ¥0 hotel &amp; konbini pickup.
             </p>
           </div>
           <div class="mode-panel">
@@ -155,12 +164,25 @@ function renderShell(root: HTMLElement): void {
         </div>
       </section>
 
+      <section id="deals" class="section">
+        <div class="section-head">
+          <div>
+            <h2>Deals, Time Sales &amp; Point-Up Hub</h2>
+            <p>
+              Direct links into official Amazon Japan sale pages (no third-party redirect sites). Always check live discounts directly on Amazon.co.jp.
+            </p>
+          </div>
+          <span class="market-chip">Direct Amazon.co.jp Links</span>
+        </div>
+        <div id="deals-content"></div>
+      </section>
+
       <section id="catalog" class="section">
         <div class="section-head">
           <div>
             <h2>Curated High-Spread Finds</h2>
             <p>
-              Ballpark ranges are editorial references only — click <strong>Check Live Price</strong> to see exact real-time pricing and shipping eligibility on Amazon.
+              Cards show relative tier (<code>$–$$$$</code>) and qualitative spread only. Click <strong>Check Live Price</strong> for exact real-time pricing and AmazonGlobal eligibility.
             </p>
           </div>
           <div id="catalog-count" class="market-chip"></div>
@@ -179,7 +201,7 @@ function renderShell(root: HTMLElement): void {
           <div>
             <h2>Bundle &amp; DDP Tariff Break-Even Calculator</h2>
             <p>
-              Buying one $10 bottle from Japan loses money to the ~$22 DHL base box. Stack 3–5 lightweight fillers and watch the net savings flip green.
+              Plug in the live <strong>JP ¥</strong> and <strong>US $</strong> prices you see on Amazon. Single low-ticket items lose money to international shipping — stack 3–5 lightweight fillers to see the net savings flip green.
             </p>
           </div>
         </div>
@@ -231,7 +253,7 @@ function renderShell(root: HTMLElement): void {
         </div>
         <div>
           Architecture supports future storefronts (<code>DE</code>, <code>UK</code>) via <code>src/config/markets.ts</code>.<br />
-          Zero external tracking · Zero scraped prices.
+          Zero external tracking · Zero scraped prices · Zero third-party cookie redirects.
         </div>
       </div>
     </footer>
@@ -273,6 +295,62 @@ function renderModeSwitch(): void {
       renderDock();
     });
   });
+}
+
+function renderDealsHub(): void {
+  const host = document.getElementById("deals-content")!;
+  const pointUp = DEAL_HUBS.find((h) => h.id === "pointup")!;
+  const gridHubs = DEAL_HUBS.filter((h) => h.id !== "pointup");
+  const pointUpUrl = buildAmazonJpEventUrl(pointUp.path, { tag: SITE_CONFIG.jpTag });
+
+  host.innerHTML = `
+    <div class="pointup-banner">
+      <div>
+        <span class="pointup-tag">Pro Tip Before Checkout</span>
+        <h3>${esc(pointUp.title)}</h3>
+        <p>${esc(pointUp.subtitle)}</p>
+      </div>
+      <a class="btn btn-primary" href="${esc(pointUpUrl)}" target="_blank" rel="noopener noreferrer sponsored">
+        ${esc(pointUp.cta)}
+      </a>
+    </div>
+
+    <div class="deals-grid">
+      ${gridHubs
+        .map((hub) => {
+          const url = buildAmazonJpEventUrl(hub.path, {
+            tag: SITE_CONFIG.jpTag,
+            node: hub.node,
+          });
+          return `
+            <a class="deal-card" href="${esc(url)}" target="_blank" rel="noopener noreferrer sponsored">
+              <strong>${esc(hub.title)}</strong>
+              <p>${esc(hub.subtitle)}</p>
+              <span class="deal-cta">${esc(hub.cta)}</span>
+            </a>
+          `;
+        })
+        .join("")}
+    </div>
+
+    <div class="panel calendar-panel">
+      <div class="calendar-head">
+        <h3>Annual Amazon Japan Sale Calendar</h3>
+        <span class="curation-note">Every item vetted internally for genuine domestic reviews and real JP spreads — zero third-party redirect links.</span>
+      </div>
+      <div class="calendar-grid">
+        ${SALE_CALENDAR.map(
+          (ev) => `
+            <div class="cal-item">
+              <span class="cal-window">${esc(ev.window)}</span>
+              <strong>${esc(ev.name)}</strong>
+              <p>${esc(ev.tip)}</p>
+            </div>
+          `,
+        ).join("")}
+      </div>
+    </div>
+  `;
 }
 
 function renderFilters(): void {
@@ -330,7 +408,6 @@ function renderCatalog(): void {
       const cat = CATEGORY_MAP.get(item.category)!;
       const inBundle = state.bundle.find((b) => b.id === item.id);
       const dutyRate = MARKETS.jp.categoryDutyRates[item.category];
-      const estJpUsd = item.typicalJpYen / state.fxYenPerUsd;
       const jpUrl = buildAmazonJpUrl(item, {
         tag: SITE_CONFIG.jpTag,
         ddpOnly: state.mode === "ship_us" && item.amazonGlobalDdp,
@@ -356,12 +433,12 @@ function renderCatalog(): void {
           <div class="badge-row">${badges.join("")}</div>
           <div class="spread-box">
             <div>
-              <span class="spread-main">${esc(item.savingsBand)}</span>
-              <span class="spread-note">Typical spread — verify live</span>
+              <span class="spread-main">${esc(item.spreadLabel)}</span>
+              <span class="spread-note">Qualitative guide — check live price</span>
             </div>
-            <div class="est-nums">
-              ${yen(item.typicalJpYen)} (~${usd(estJpUsd)})
-              <small>vs. ~${usd(item.typicalUsUsd)} US</small>
+            <div class="tier-pill">
+              <strong>${esc(item.priceTier)}</strong>
+              <small>${esc(PRICE_TIER_LABELS[item.priceTier])}</small>
             </div>
           </div>
           <p class="item-why">${esc(item.whyWorthIt)}${item.voltageWarning ? ` <em>(${esc(item.voltageWarning)})</em>` : ""}</p>
@@ -372,7 +449,7 @@ function renderCatalog(): void {
             <div class="action-row">
               <a class="btn" href="${esc(usUrl)}" target="_blank" rel="noopener noreferrer sponsored">Compare US</a>
               <button type="button" class="btn btn-bundle${inBundle ? " added" : ""}" data-add="${esc(item.id)}">
-                ${inBundle ? `+ In Bundle (${inBundle.quantity})` : "+ Add to Bundle"}
+                ${inBundle ? `+ In Calculator (${inBundle.quantity})` : "+ Add to Calculator"}
               </button>
             </div>
           </div>
@@ -389,64 +466,13 @@ function renderCatalog(): void {
   });
 }
 
-function renderCalculator(): void {
-  const left = document.getElementById("calc-left")!;
+function updateCalcSummary(): void {
   const right = document.getElementById("calc-right")!;
   const result = calculateBundle(state.bundle, {
     mode: state.mode,
     fxYenPerUsd: state.fxYenPerUsd,
     marketId: "jp",
   });
-
-  left.innerHTML = `
-    <div class="fx-row">
-      <div class="fx-control">
-        <label for="fx-input">FX Rate (¥ per $1):</label>
-        <input id="fx-input" class="input-sm" type="number" min="50" max="300" step="1" value="${state.fxYenPerUsd}" />
-      </div>
-      <div style="display:flex;gap:6px;">
-        <button type="button" class="btn" id="load-sample-btn">Load Sample Bundle</button>
-        <button type="button" class="btn" id="clear-bundle-btn">Clear</button>
-      </div>
-    </div>
-    <div class="bundle-list" id="bundle-list">
-      ${
-        state.bundle.length === 0
-          ? `<div class="empty-state" style="padding:20px;">Your bundle is empty. Click <strong>+ Add to Bundle</strong> on any item above or add a custom item below.</div>`
-          : state.bundle
-              .map(
-                (entry) => `
-                  <div class="bundle-row">
-                    <div class="bundle-name">
-                      <strong>${esc(entry.name)}</strong>
-                      <small>${esc(CATEGORY_MAP.get(entry.category)?.shortLabel ?? entry.category)} · Est. duty ${(MARKETS.jp.categoryDutyRates[entry.category] * 100).toFixed(1)}%</small>
-                    </div>
-                    <div class="qty-ctrl">
-                      <button type="button" class="qty-btn" data-dec="${esc(entry.id)}">−</button>
-                      <span>${entry.quantity}</span>
-                      <button type="button" class="qty-btn" data-inc="${esc(entry.id)}">+</button>
-                    </div>
-                    <div class="bundle-price">
-                      ${yen(entry.jpYen * entry.quantity)}
-                      <small style="display:block;color:var(--ink-muted);">US ~${usd(entry.usUsd * entry.quantity)}</small>
-                    </div>
-                    <button type="button" class="remove-btn" data-rem="${esc(entry.id)}" title="Remove">×</button>
-                  </div>
-                `,
-              )
-              .join("")
-      }
-    </div>
-    <form class="custom-form" id="custom-form">
-      <input name="name" placeholder="Custom item name" required />
-      <select name="category">
-        ${CATEGORIES.map((c) => `<option value="${c.id}">${esc(c.shortLabel)}</option>`).join("")}
-      </select>
-      <input name="jpYen" type="number" min="1" placeholder="JP ¥" required />
-      <input name="usUsd" type="number" min="1" step="0.01" placeholder="US $" required />
-      <button type="submit" class="btn btn-jp">+ Add</button>
-    </form>
-  `;
 
   right.innerHTML = `
     <div class="verdict-card" data-verdict="${result.verdict}">
@@ -460,41 +486,97 @@ function renderCalculator(): void {
       <div class="ledger-row"><span>Shipping per item</span><span>${result.itemCount > 0 ? usd(result.shippingPerItemUsd) : "$0.00"}</span></div>
       <div class="ledger-row"><span>Est. US import duty</span><span>${usd(result.estimatedDutyUsd)}</span></div>
       <div class="ledger-row total"><span>Est. Total Landed</span><span>${usd(result.totalLandedUsd)}</span></div>
-      <div class="ledger-row"><span>Est. Amazon US retail</span><span>${usd(result.usComparisonUsd)}</span></div>
+      <div class="ledger-row"><span>Amazon US comparison</span><span>${usd(result.usComparisonUsd)}</span></div>
       <div class="ledger-row savings ${result.netSavingsUsd >= 0 ? "savings-pos" : "savings-neg"}">
         <span>Net Est. Savings</span>
         <span>${usd(result.netSavingsUsd)} (${result.savingsPct.toFixed(0)}%)</span>
       </div>
     </div>
     <p style="margin:12px 0 0;font-size:11px;color:var(--ink-muted);">
-      Uses ballpark editorial prices &amp; estimated post-de-minimis duty rates (${state.mode === "in_japan" ? "set to $0 in In-Japan mode" : "0% on books, ~12.5% on skincare/stationery"}). AmazonGlobal DDP confirms exact fees at checkout.
+      All inputs are user-editable hypotheticals for math planning (${state.mode === "in_japan" ? "shipping & duty set to $0 in In-Japan mode" : "0% duty on books, est. ~12.5% on skincare/stationery"}). AmazonGlobal DDP confirms exact checkout fees.
     </p>
   `;
+}
+
+function renderCalculator(): void {
+  const left = document.getElementById("calc-left")!;
+
+  left.innerHTML = `
+    <div class="fx-row">
+      <div class="fx-control">
+        <label for="fx-input">FX Rate (¥ per $1):</label>
+        <input id="fx-input" class="input-sm" type="number" min="50" max="300" step="1" value="${state.fxYenPerUsd}" />
+      </div>
+      <div class="preset-btns">
+        <button type="button" class="btn" id="test-single-btn">Test 1 Item</button>
+        <button type="button" class="btn" id="load-sample-btn">Test 4-Item Haul</button>
+        <button type="button" class="btn" id="clear-bundle-btn">Clear</button>
+      </div>
+    </div>
+    <div class="bundle-list" id="bundle-list">
+      ${
+        state.bundle.length === 0
+          ? `<div class="empty-state" style="padding:20px;">Your calculator is empty. Click <strong>+ Add to Calculator</strong> on any item above or enter a custom hypothetical below.</div>`
+          : state.bundle
+              .map(
+                (entry) => `
+                  <div class="bundle-row">
+                    <div class="bundle-name">
+                      <strong>${esc(entry.name)}</strong>
+                      <small>${esc(CATEGORY_MAP.get(entry.category)?.shortLabel ?? entry.category)} · Est. duty ${(MARKETS.jp.categoryDutyRates[entry.category] * 100).toFixed(1)}%</small>
+                    </div>
+                    <div class="inline-prices">
+                      <label>JP ¥<input class="input-mini" type="number" min="0" step="100" data-jp-id="${esc(entry.id)}" value="${Math.round(entry.jpYen)}" /></label>
+                      <label>US $<input class="input-mini" type="number" min="0" step="1" data-us-id="${esc(entry.id)}" value="${entry.usUsd}" /></label>
+                    </div>
+                    <div class="qty-ctrl">
+                      <button type="button" class="qty-btn" data-dec="${esc(entry.id)}">−</button>
+                      <span>${entry.quantity}</span>
+                      <button type="button" class="qty-btn" data-inc="${esc(entry.id)}">+</button>
+                    </div>
+                    <button type="button" class="remove-btn" data-rem="${esc(entry.id)}" title="Remove">×</button>
+                  </div>
+                `,
+              )
+              .join("")
+      }
+    </div>
+    <form class="custom-form" id="custom-form">
+      <input name="name" placeholder="Custom item name" required />
+      <select name="category">
+        ${CATEGORIES.map((c) => `<option value="${c.id}">${esc(c.shortLabel)}</option>`).join("")}
+      </select>
+      <input name="jpYen" type="number" min="1" placeholder="Live JP ¥" required />
+      <input name="usUsd" type="number" min="1" step="0.01" placeholder="Live US $" required />
+      <button type="submit" class="btn btn-jp">+ Add</button>
+    </form>
+  `;
+
+  updateCalcSummary();
 
   left.querySelector<HTMLInputElement>("#fx-input")?.addEventListener("change", (ev) => {
     const val = Number((ev.target as HTMLInputElement).value);
     if (Number.isFinite(val) && val > 0) {
       state.fxYenPerUsd = val;
-      renderCatalog();
-      renderCalculator();
+      updateCalcSummary();
       renderDock();
     }
   });
 
+  left.querySelector("#test-single-btn")?.addEventListener("click", () => {
+    state.bundle = [{ ...SAMPLE_SINGLE_ITEM }];
+    renderCatalog();
+    renderCalculator();
+    renderDock();
+  });
+
   left.querySelector("#load-sample-btn")?.addEventListener("click", () => {
-    const ids = ["sailor-pro-gear-slim", "biore-uv-aqua-rich", "pilot-iroshizuku-50ml", "skin-aqua-moisture-gel"];
-    state.bundle = ids
-      .map((id) => CATALOG_ITEMS.find((i) => i.id === id))
-      .filter((i): i is CatalogItem => !!i)
-      .map((item) => ({
-        id: item.id,
-        name: `${item.brand} — ${item.name}`,
-        category: item.category,
-        jpYen: item.typicalJpYen,
-        usUsd: item.typicalUsUsd,
-        weightUnits: item.weightUnits,
-        quantity: 1,
-      }));
+    state.bundle = [
+      { id: "sample-pen", name: "Hypothetical JDM Pen", category: "stationery", jpYen: 13200, usUsd: 215, weightUnits: 0.6, quantity: 1 },
+      { id: "sample-uv", name: "Hypothetical UV Skincare (2pk)", category: "jbeauty", jpYen: 2000, usUsd: 38, weightUnits: 0.6, quantity: 1 },
+      { id: "sample-ink", name: "Hypothetical Ink Bottle", category: "stationery", jpYen: 1550, usUsd: 28, weightUnits: 0.9, quantity: 1 },
+      { id: "sample-book", name: "Hypothetical Artbook (0% Duty)", category: "books", jpYen: 3200, usUsd: 40, weightUnits: 1.2, quantity: 1 },
+    ];
     renderCatalog();
     renderCalculator();
     renderDock();
@@ -505,6 +587,30 @@ function renderCalculator(): void {
     renderCatalog();
     renderCalculator();
     renderDock();
+  });
+
+  left.querySelectorAll<HTMLInputElement>("[data-jp-id]").forEach((input) => {
+    input.addEventListener("input", () => {
+      const target = state.bundle.find((b) => b.id === input.dataset.jpId);
+      const val = Number(input.value);
+      if (target && Number.isFinite(val) && val >= 0) {
+        target.jpYen = val;
+        updateCalcSummary();
+        renderDock();
+      }
+    });
+  });
+
+  left.querySelectorAll<HTMLInputElement>("[data-us-id]").forEach((input) => {
+    input.addEventListener("input", () => {
+      const target = state.bundle.find((b) => b.id === input.dataset.usId);
+      const val = Number(input.value);
+      if (target && Number.isFinite(val) && val >= 0) {
+        target.usUsd = val;
+        updateCalcSummary();
+        renderDock();
+      }
+    });
   });
 
   left.querySelectorAll<HTMLButtonElement>("[data-inc]").forEach((btn) => {
@@ -653,7 +759,7 @@ function renderDock(): void {
   }
   dock.classList.remove("hidden");
   dock.innerHTML = `
-    <span>Bundle (${res.itemCount})</span>
+    <span>Calc (${res.itemCount})</span>
     <span>${usd(res.totalLandedUsd)}</span>
     <strong>${res.netSavingsUsd >= 0 ? `Save ${usd(res.netSavingsUsd)}` : `${usd(res.netSavingsUsd)} vs US`}</strong>
   `;
@@ -664,6 +770,7 @@ function bootstrap(): void {
   if (!root) throw new Error("Missing #app container.");
   renderShell(root);
   renderModeSwitch();
+  renderDealsHub();
   renderFilters();
   renderCatalog();
   renderCalculator();

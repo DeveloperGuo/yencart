@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CATALOG_ITEMS, CATEGORIES, CATEGORY_MAP } from "../src/data/catalog";
+import { CATALOG_ITEMS, CATEGORIES, CATEGORY_MAP, PRICE_TIER_LABELS } from "../src/data/catalog";
 
 describe("catalog integrity", () => {
   it("contains 32 unique research-validated items", () => {
@@ -18,6 +18,14 @@ describe("catalog integrity", () => {
       expect(item.typicalUsUsd).toBeGreaterThan(0);
       expect(item.weightUnits).toBeGreaterThan(0);
       expect(item.savingsBand.trim().length).toBeGreaterThan(0);
+    }
+  });
+
+  it("uses pre-API compliant relative priceTier and qualitative spreadLabel with no currency symbols", () => {
+    for (const item of CATALOG_ITEMS) {
+      expect(Object.keys(PRICE_TIER_LABELS)).toContain(item.priceTier);
+      expect(item.spreadLabel.trim().length).toBeGreaterThan(0);
+      expect(item.spreadLabel).not.toMatch(/[$¥]/);
     }
   });
 });

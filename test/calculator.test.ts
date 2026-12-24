@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEAL_HUBS,
+  SALE_CALENDAR,
+  buildAmazonJpEventUrl,
   buildAmazonJpUrl,
   buildAmazonUsUrl,
   calculateBundle,
@@ -41,6 +44,31 @@ describe("affiliate URL builders", () => {
   it("builds clean Amazon US search URL with optional tag", () => {
     const url = buildAmazonUsUrl({ usQuery: "Pilot Iroshizuku 50ml" });
     expect(url).toBe("https://www.amazon.com/s?k=Pilot+Iroshizuku+50ml");
+  });
+
+  it("builds Amazon JP event and category hub URLs with English param, node, and tag", () => {
+    const goldbox = buildAmazonJpEventUrl("/gp/goldbox", { tag: "yencart-22" });
+    const parsedGoldbox = new URL(goldbox);
+    expect(parsedGoldbox.origin).toBe("https://www.amazon.co.jp");
+    expect(parsedGoldbox.pathname).toBe("/gp/goldbox");
+    expect(parsedGoldbox.searchParams.get("language")).toBe("en_US");
+    expect(parsedGoldbox.searchParams.get("tag")).toBe("yencart-22");
+
+    const smile = buildAmazonJpEventUrl("/events/smilesale");
+    expect(smile).toBe("https://www.amazon.co.jp/events/smilesale?language=en_US");
+
+    const pointUp = buildAmazonJpEventUrl("/lm/events/campaign", { tag: "yencart-22" });
+    expect(pointUp).toBe("https://www.amazon.co.jp/lm/events/campaign?language=en_US&tag=yencart-22");
+
+    const cat = buildAmazonJpEventUrl("/b", { node: "57239051", tag: "yencart-22" });
+    const parsedCat = new URL(cat);
+    expect(parsedCat.pathname).toBe("/b");
+    expect(parsedCat.searchParams.get("node")).toBe("57239051");
+    expect(parsedCat.searchParams.get("language")).toBe("en_US");
+    expect(parsedCat.searchParams.get("tag")).toBe("yencart-22");
+
+    expect(DEAL_HUBS.length).toBe(6);
+    expect(SALE_CALENDAR.length).toBe(6);
   });
 });
 

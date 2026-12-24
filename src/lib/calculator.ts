@@ -35,6 +35,98 @@ export interface KonbiniCheckResult {
   recommendedOrderWindow: string;
 }
 
+export interface DealHubLink {
+  id: string;
+  title: string;
+  subtitle: string;
+  path: string;
+  node?: string;
+  cta: string;
+  highlight?: boolean;
+}
+
+export interface SaleCalendarEvent {
+  window: string;
+  name: string;
+  tip: string;
+}
+
+export const DEAL_HUBS: readonly DealHubLink[] = [
+  {
+    id: "goldbox",
+    title: "Today's Time Sales (Goldbox)",
+    subtitle: "Live flash discounts across Japanese electronics, skincare, stationery, and daily goods.",
+    path: "/gp/goldbox",
+    cta: "Open Time Sales →",
+  },
+  {
+    id: "smilesale",
+    title: "Smile Sale Event Hub",
+    subtitle: "Amazon Japan's flagship multi-day seasonal discount festivals.",
+    path: "/events/smilesale",
+    cta: "Open Smile Sale →",
+  },
+  {
+    id: "pointup",
+    title: "Point-Up Campaign Registration",
+    subtitle: "Click Register before filling your cart to stack bonus Amazon Points during sales.",
+    path: "/lm/events/campaign",
+    cta: "Register for Point-Up →",
+    highlight: true,
+  },
+  {
+    id: "node-gadgets",
+    title: "Gadgets & Peripherals Deals",
+    subtitle: "Browse PC accessories, chargers, and desk gear directly on Amazon Japan.",
+    path: "/b",
+    node: "2151962051",
+    cta: "Browse Gadgets →",
+  },
+  {
+    id: "node-food",
+    title: "Food, Matcha & Beverages",
+    subtitle: "Great for hotel/konbini pickup — Uji matcha, teas, coffee beans, and seasonal snacks.",
+    path: "/b",
+    node: "57239051",
+    cta: "Browse Pantry →",
+  },
+  {
+    id: "node-home",
+    title: "Home & Daily Essentials",
+    subtitle: "Compact Japanese kitchenware, organizers, and household staples.",
+    path: "/b",
+    node: "3833951",
+    cta: "Browse Home →",
+  },
+];
+
+export const SALE_CALENDAR: readonly SaleCalendarEvent[] = [
+  { window: "Early Jan", name: "New Year Hatsuri (初売り)", tip: "Best for fukubukuro lucky bags & kitchen/home bundles." },
+  { window: "Mar", name: "Spring New Life Smile Sale", tip: "Deep discounts on stationery, luggage, and travel gear." },
+  { window: "Late Apr – May", name: "Golden Week Smile Sale", tip: "Strong deals on UV skincare & summer travel essentials." },
+  { window: "Mid Jul", name: "Amazon JP Prime Day", tip: "Deepest cuts on watches, tech, and household multi-packs." },
+  { window: "Oct", name: "Prime Appreciation Sale (感謝祭)", tip: "Early autumn restock + Point-Up bonus multipliers." },
+  { window: "Late Nov – Dec", name: "Black Friday Japan", tip: "Year-low pricing across knives, pens, books, and gifts." },
+];
+
+export function buildAmazonJpEventUrl(
+  path: string,
+  opts: { tag?: string; node?: string } = {},
+): string {
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  const params = new URLSearchParams();
+  if (opts.node?.trim()) {
+    params.set("node", opts.node.trim());
+  }
+  if (MARKETS.jp.englishLangParam) {
+    params.set("language", MARKETS.jp.englishLangParam);
+  }
+  if (opts.tag?.trim()) {
+    params.set("tag", opts.tag.trim());
+  }
+  return `https://${MARKETS.jp.amazonDomain}${normalizedPath}?${params.toString()}`;
+}
+
 export function buildAmazonJpUrl(
   item: Pick<CatalogItem, "jpQuery" | "asinJp" | "market">,
   opts: { tag?: string; ddpOnly?: boolean } = {},
