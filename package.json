@@ -3,12 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Curated Amazon Japan vs. US exclusives, DDP tariff bundle calculator, and hotel/konbini delivery guide",
+  "description": "Curated Amazon Japan hotel & konbini shopping guide, live FX converter, Rakuten API sync, and SEO/GEO static routes",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/prerender-seo.mjs",
     "preview": "vite preview",
     "test": "vitest run",
+    "sync:rakuten": "node scripts/sync-rakuten.mjs",
     "verify": "npm test && npm run build"
   },
   "devDependencies": {

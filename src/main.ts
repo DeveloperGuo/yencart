@@ -30,10 +30,20 @@ import {
 import { buildShareUrl, parseUrlState, type AppTab } from "./lib/urlState";
 import { renderItemThumb } from "./ui/thumbnails";
 
+declare global {
+  interface Window {
+    __YENCART_ROUTE__?: {
+      tab?: AppTab;
+      category?: CategoryId | "all";
+    };
+  }
+}
+
 type ActiveTab = AppTab;
 type SortMode = "biggest_usd_saved" | "biggest_pct" | "lowest_jp" | "featured" | "exclusives_first";
 
 const VALID_CATEGORY_IDS = CATEGORIES.map((c) => c.id);
+const SSG_ROUTE = typeof window !== "undefined" ? window.__YENCART_ROUTE__ : undefined;
 const initialUrlState =
   typeof window !== "undefined"
     ? parseUrlState(window.location.search, window.location.hash, VALID_CATEGORY_IDS)
@@ -44,7 +54,25 @@ const initialUrlState =
         exclusivesOnly: false,
         sortBy: undefined,
         noPrices: false,
+        personal: false,
       };
+
+const initialHasExplicitTab =
+  typeof window !== "undefined" &&
+  (Boolean(window.location.hash) || new URLSearchParams(window.location.search).has("tab"));
+const initialHasExplicitCat =
+  typeof window !== "undefined" && new URLSearchParams(window.location.search).has("cat");
+
+const EFFECTIVE_INITIAL_TAB: ActiveTab = initialHasExplicitTab
+  ? initialUrlState.tab
+  : SSG_ROUTE?.tab ?? initialUrlState.tab;
+const EFFECTIVE_INITIAL_CATEGORY: CategoryId | "all" = initialHasExplicitCat
+  ? initialUrlState.category
+  : SSG_ROUTE?.category ?? initialUrlState.category;
+
+const PERSONAL_MODE = initialUrlState.personal;
+const ACTIVE_JP_TAG = PERSONAL_MODE ? "" : SITE_CONFIG.jpTag;
+const ACTIVE_US_TAG = PERSONAL_MODE ? "" : SITE_CONFIG.usTag;
 
 const PRICES_ENABLED = SITE_CONFIG.showReferencePrices && !initialUrlState.noPrices;
 const DEFAULT_SORT: SortMode = PRICES_ENABLED ? "biggest_usd_saved" : "featured";
@@ -101,13 +129,17 @@ function getCurrentShareUrl(): string {
       exclusivesOnly: state.exclusivesOnly,
       sortBy: state.sortBy,
       noPrices: initialUrlState.noPrices,
+      personal: PERSONAL_MODE,
     },
     DEFAULT_SORT,
   );
 }
 
+let userNavigatedOrFiltered = false;
+
 function syncUrlState(): void {
   if (typeof window === "undefined") return;
+  if (SSG_ROUTE && !userNavigatedOrFiltered) return;
   const next = getCurrentShareUrl();
   if (next && next !== window.location.href) {
     window.history.replaceState(null, "", next);
@@ -166,8 +198,8 @@ const SAMPLE_HAUL: HaulEntry[] = [
 ];
 
 const state: AppState = {
-  tab: initialUrlState.tab,
-  category: initialUrlState.category,
+  tab: EFFECTIVE_INITIAL_TAB,
+  category: EFFECTIVE_INITIAL_CATEGORY,
   search: initialUrlState.search,
   exclusivesOnly: initialUrlState.exclusivesOnly,
   sortBy: resolveInitialSort(initialUrlState.sortBy),
@@ -253,6 +285,7 @@ function setActiveTab(nextTab: ActiveTab, updateHash = true): void {
   if (state.tab === nextTab && !updateHash) return;
   state.tab = nextTab;
   if (updateHash && typeof window !== "undefined") {
+    userNavigatedOrFiltered = true;
     syncUrlState();
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
   }
@@ -359,8 +392,8 @@ function renderFxDrawerContext(): void {
     slot.innerHTML = "";
     return;
   }
-  const jpUrl = buildAmazonJpUrl(item, { tag: SITE_CONFIG.jpTag });
-  const usUrl = buildAmazonUsUrl(item, { tag: SITE_CONFIG.usTag });
+  const jpUrl = buildAmazonJpUrl(item, { tag: ACTIVE_JP_TAG });
+  const usUrl = buildAmazonUsUrl(item, { tag: ACTIVE_US_TAG });
   slot.hidden = false;
   slot.innerHTML = `
     <div class="fx-context-info">
@@ -410,8 +443,8 @@ function renderSortOptions(): string {
 }
 
 function renderShell(root: HTMLElement): void {
-  const goldboxUrl = buildAmazonJpEventUrl("/gp/goldbox", { tag: SITE_CONFIG.jpTag });
-  const bestSellersUrl = buildAmazonJpEventUrl("/gp/bestsellers", { tag: SITE_CONFIG.jpTag });
+  const goldboxUrl = buildAmazonJpEventUrl("/gp/goldbox", { tag: ACTIVE_JP_TAG });
+  const bestSellersUrl = buildAmazonJpEventUrl("/gp/bestsellers", { tag: ACTIVE_JP_TAG });
 
   const disclosureText = PRICES_ENABLED
     ? SITE_CONFIG.disclosure
@@ -528,7 +561,10 @@ function renderShell(root: HTMLElement): void {
         </div>
         <div id="category-row" class="category-row"></div>
         <div class="catalog-meta">
-          <span id="catalog-count"></span>
+          <div class="catalog-meta-left">
+            <span id="catalog-count"></span>
+            ${PERSONAL_MODE ? `<span class="personal-pill">Personal mode (affiliate tags off)</span>` : ""}
+          </div>
           <button type="button" id="copy-link-btn" class="copy-link-btn">Copy link</button>
         </div>
         <div id="catalog-grid" class="catalog-grid"></div>
@@ -684,6 +720,7 @@ function renderShell(root: HTMLElement): void {
 
   const searchInput = root.querySelector<HTMLInputElement>("#search-input")!;
   searchInput.addEventListener("input", () => {
+    userNavigatedOrFiltered = true;
     state.search = searchInput.value;
     syncUrlState();
     renderCatalog();
@@ -691,6 +728,7 @@ function renderShell(root: HTMLElement): void {
 
   const sortSelect = root.querySelector<HTMLSelectElement>("#sort-select")!;
   sortSelect.addEventListener("change", () => {
+    userNavigatedOrFiltered = true;
     state.sortBy = sortSelect.value as SortMode;
     syncUrlState();
     renderCatalog();
@@ -698,6 +736,7 @@ function renderShell(root: HTMLElement): void {
 
   const exclBtn = root.querySelector<HTMLButtonElement>("#exclusives-toggle")!;
   exclBtn.addEventListener("click", () => {
+    userNavigatedOrFiltered = true;
     state.exclusivesOnly = !state.exclusivesOnly;
     exclBtn.classList.toggle("active", state.exclusivesOnly);
     syncUrlState();
@@ -737,7 +776,7 @@ function renderDealsHub(): void {
   const featured = DEAL_HUBS.find((h) => h.highlight) ?? DEAL_HUBS[0];
   const gridHubs = DEAL_HUBS.filter((h) => h.id !== featured.id);
   const featuredUrl = buildAmazonJpEventUrl(featured.path, {
-    tag: SITE_CONFIG.jpTag,
+    tag: ACTIVE_JP_TAG,
     node: featured.node,
   });
 
@@ -757,7 +796,7 @@ function renderDealsHub(): void {
       ${gridHubs
         .map((hub) => {
           const url = buildAmazonJpEventUrl(hub.path, {
-            tag: SITE_CONFIG.jpTag,
+            tag: ACTIVE_JP_TAG,
             node: hub.node,
           });
           return `
@@ -801,6 +840,7 @@ function renderFilters(): void {
   catRow.innerHTML = allBtn + catBtns;
   catRow.querySelectorAll<HTMLButtonElement>("[data-cat]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      userNavigatedOrFiltered = true;
       state.category = btn.dataset.cat as CategoryId | "all";
       syncUrlState();
       renderFilters();
@@ -846,11 +886,16 @@ function renderValueStrip(item: CatalogItem): string {
     const cmp = quickCompareJpVsUs(item.typicalJpYen, item.typicalUsUsd, state.fxYenPerUsd);
     const pctRounded = Math.round(cmp.pctDiff);
     const showGreen = cmp.cheaperOn === "jp" && pctRounded >= 5;
+    const isLiveRakuten = Boolean(item.rakutenUpdatedAt);
+    const jpLabel = isLiveRakuten ? "Rakuten JP" : "In Japan";
+    const refNote = isLiveRakuten
+      ? `Live Rakuten JP (${esc(item.rakutenUpdatedAt!)}) vs. Ref. US · ¥${esc(formatRateLabel(state.fxYenPerUsd))}/$1`
+      : `Ref. JP/US retail (¥${esc(formatRateLabel(state.fxYenPerUsd))}/$1) · Check live price on Amazon`;
     return `
       <div class="price-block">
         <div class="price-compare-box">
           <div class="price-col">
-            <span class="price-col-label">In Japan</span>
+            <span class="price-col-label">${jpLabel}</span>
             <strong>≈ ${usd(cmp.jpInUsd)}</strong>
             <small>${yen(item.typicalJpYen)}</small>
           </div>
@@ -867,7 +912,7 @@ function renderValueStrip(item: CatalogItem): string {
             }
           </div>
         </div>
-        <div class="price-ref-note">Ref. JP/US retail (¥${esc(formatRateLabel(state.fxYenPerUsd))}/$1) · Check live price on Amazon</div>
+        <div class="price-ref-note">${refNote}</div>
       </div>
     `;
   }
@@ -897,8 +942,9 @@ function renderCatalog(): void {
     .map((item) => {
       const cat = CATEGORY_MAP.get(item.category)!;
       const badge = getCardBadge(item);
-      const jpUrl = buildAmazonJpUrl(item, { tag: SITE_CONFIG.jpTag });
-      const usUrl = buildAmazonUsUrl(item, { tag: SITE_CONFIG.usTag });
+      const jpUrl = buildAmazonJpUrl(item, { tag: ACTIVE_JP_TAG });
+      const usUrl = buildAmazonUsUrl(item, { tag: ACTIVE_US_TAG });
+      const hasPhoto = Boolean(item.imageUrl?.trim());
 
       return `
         <article class="item-card">
@@ -906,7 +952,7 @@ function renderCatalog(): void {
             <span class="item-cat">${esc(cat.shortLabel)}</span>
             ${badge ? `<span class="badge ${badge.cls}">${esc(badge.label)}</span>` : ""}
           </div>
-          <div class="item-identity">
+          <div class="item-identity${hasPhoto ? " has-photo" : ""}">
             <div class="item-thumb">${renderItemThumb(item)}</div>
             <div class="item-head">
               <span class="item-brand">${esc(item.brand)}</span>
@@ -919,7 +965,8 @@ function renderCatalog(): void {
             <a class="btn btn-jp" href="${esc(jpUrl)}" target="_blank" rel="noopener noreferrer sponsored">
               Check Live Price on Amazon JP →
             </a>
-            <div class="action-row">
+            <div class="action-row${item.rakutenUrl ? " action-row-3" : ""}">
+              ${item.rakutenUrl ? `<a class="btn btn-quiet btn-rakuten" href="${esc(item.rakutenUrl)}" target="_blank" rel="noopener noreferrer sponsored">Rakuten JP</a>` : ""}
               <a class="btn btn-quiet" href="${esc(usUrl)}" target="_blank" rel="noopener noreferrer sponsored">Compare US</a>
               <button type="button" class="btn btn-quiet btn-fx-check" data-fx-item="${esc(item.id)}">¥ ⇄ $ Check</button>
             </div>

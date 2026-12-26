@@ -9,6 +9,7 @@ export interface FilterUrlState {
   exclusivesOnly: boolean;
   sortBy?: string;
   noPrices: boolean;
+  personal: boolean;
 }
 
 export function parseUrlState(
@@ -48,6 +49,7 @@ export function parseUrlState(
     exclusivesOnly: params.get("excl") === "1",
     sortBy: rawSort || undefined,
     noPrices: params.get("noprices") === "1",
+    personal: params.get("personal") === "1",
   };
 }
 
@@ -75,6 +77,9 @@ export function buildShareUrl(
   }
   if (state.noPrices) {
     url.searchParams.set("noprices", "1");
+  }
+  if (state.personal) {
+    url.searchParams.set("personal", "1");
   }
   if (state.tab !== "finds") {
     url.hash = state.tab;

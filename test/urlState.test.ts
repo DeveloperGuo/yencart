@@ -6,7 +6,7 @@ const CATS = ["jbeauty", "stationery", "kitchen", "bags_travel", "snacks", "watc
 describe("urlState helpers", () => {
   it("parses valid query params and hashes", () => {
     const parsed = parseUrlState(
-      "?cat=jbeauty&q=sunscreen&excl=1&sort=biggest_pct&noprices=1",
+      "?cat=jbeauty&q=sunscreen&excl=1&sort=biggest_pct&noprices=1&personal=1",
       "#finds",
       CATS,
     );
@@ -17,6 +17,7 @@ describe("urlState helpers", () => {
       exclusivesOnly: true,
       sortBy: "biggest_pct",
       noPrices: true,
+      personal: true,
     });
   });
 
@@ -28,6 +29,7 @@ describe("urlState helpers", () => {
       exclusivesOnly: false,
       sortBy: undefined,
       noPrices: false,
+      personal: false,
     });
     expect(parseUrlState("?tab=tools", "", CATS).tab).toBe("tools");
     expect(parseUrlState("", "#pickup-guide", CATS).tab).toBe("tools");
@@ -44,6 +46,7 @@ describe("urlState helpers", () => {
         exclusivesOnly: false,
         sortBy: "biggest_usd_saved",
         noPrices: false,
+        personal: false,
       },
       "biggest_usd_saved",
     );
@@ -58,6 +61,7 @@ describe("urlState helpers", () => {
         exclusivesOnly: true,
         sortBy: "lowest_jp",
         noPrices: true,
+        personal: true,
       },
       "biggest_usd_saved",
     );
@@ -71,6 +75,7 @@ describe("urlState helpers", () => {
       exclusivesOnly: true,
       sortBy: "lowest_jp",
       noPrices: true,
+      personal: true,
     });
   });
 
@@ -84,6 +89,7 @@ describe("urlState helpers", () => {
         exclusivesOnly: false,
         sortBy: "featured",
         noPrices: false,
+        personal: false,
       },
       "featured",
     );

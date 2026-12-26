@@ -1,5 +1,21 @@
 import type { CategoryId, MarketId } from "../config/markets";
 import type { VisualSpec } from "../ui/thumbnails";
+import liveRakutenRaw from "./live-rakuten.json";
+
+interface LiveRakutenEntry {
+  jpYen?: number;
+  imageUrl?: string;
+  rakutenUrl?: string;
+  shopName?: string;
+  updatedAt?: string;
+}
+
+interface LiveRakutenPayload {
+  updatedAt: string | null;
+  items: Record<string, LiveRakutenEntry>;
+}
+
+const LIVE_RAKUTEN = liveRakutenRaw as LiveRakutenPayload;
 
 export type PriceTier = "$" | "$$" | "$$$" | "$$$$";
 
@@ -28,7 +44,11 @@ export interface CatalogItem {
   usQuery: string;
   asinJp?: string;
   asinUs?: string;
-  /** Optional official photo override (future Creators API / original photography). */
+  /** Live Rakuten Ichiba API fields (populated via npm run sync:rakuten). */
+  rakutenUrl?: string;
+  rakutenShop?: string;
+  rakutenUpdatedAt?: string;
+  /** Optional official photo override (Rakuten API / future Creators API / original photo). */
   imageUrl?: string;
   /** Packaging-accurate compact thumbnail spec used in both normal and degraded modes. */
   visual: VisualSpec;
@@ -104,7 +124,7 @@ export const CATEGORY_MAP = new Map<CategoryId, CategoryMeta>(
   CATEGORIES.map((c) => [c.id, c]),
 );
 
-export const CATALOG_ITEMS: readonly CatalogItem[] = [
+const BASE_CATALOG_ITEMS: readonly CatalogItem[] = [
   // J-Beauty & Skincare (7)
   {
     id: "biore-uv-aqua-rich",
@@ -772,12 +792,12 @@ export const CATALOG_ITEMS: readonly CatalogItem[] = [
     visual: { kind: "choc_box", bg: "#f4efe8", primary: "#4c3224", accent: "#c79a4b", label: "R'" },
     priceTier: "$",
     spreadLabel: "Steep US Markup",
-    typicalJpYen: 972,
-    typicalUsUsd: 24,
+    typicalJpYen: 1188,
+    typicalUsUsd: 23,
     savingsBand: "Steep US Markup",
     japanExclusive: true,
     useInJapan: false,
-    whyWorthIt: "Sweet-salty cult Hokkaido treat — order in cooler months to pack home from your hotel.",
+    whyWorthIt: "Official Hokkaido/airport retail is ¥1,188 (~$7.70) vs. $23 in the US — note Amazon JP third-party listings often add chilled shipping.",
     tags: ["chocolate", "hokkaido", "reddit", "exclusive"],
   },
 
@@ -916,3 +936,19 @@ export const CATALOG_ITEMS: readonly CatalogItem[] = [
     tags: ["oceanus", "sapphire", "jdm", "reddit"],
   },
 ];
+
+// Merge live Rakuten Ichiba API prices/photos whenever scripts/sync-rakuten.mjs has populated them.
+export const CATALOG_ITEMS: readonly CatalogItem[] = BASE_CATALOG_ITEMS.map((item) => {
+  const live = LIVE_RAKUTEN.items?.[item.id];
+  if (!live) return item;
+  return {
+    ...item,
+    imageUrl: live.imageUrl || item.imageUrl,
+    rakutenUrl: live.rakutenUrl || item.rakutenUrl,
+    rakutenShop: live.shopName || item.rakutenShop,
+    rakutenUpdatedAt: live.updatedAt || item.rakutenUpdatedAt,
+    typicalJpYen: live.jpYen && live.jpYen > 0 ? live.jpYen : item.typicalJpYen,
+  };
+});
+
+export const LIVE_RAKUTEN_UPDATED_AT: string | null = LIVE_RAKUTEN.updatedAt ?? null;
